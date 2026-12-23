@@ -66,7 +66,7 @@ export function cutStroke(p, ax, ay, bx, by, rad) {
 }
 
 /** 벅벅 긋기(스크래치 아웃) 판별: 진행축을 따라 여러 번 왕복했는가 */
-export function isScratch(p) {
+export function isScratch(p, minSpan = 18) {
   const n = p.length / 3;
   if (n < 12) return false;
   let mx = 0, my = 0;
@@ -81,7 +81,7 @@ export function isScratch(p) {
   const u = [];
   for (let i = 0; i < p.length; i += 3) u.push((p[i] - mx) * c + (p[i + 1] - my) * s);
   const span = Math.max(...u) - Math.min(...u);
-  if (span < 18) return false;
+  if (span < minSpan) return false;
   // 폭의 35% 이상 되돌아온 경우만 왕복 1회로 친다
   let turns = 0, ext = u[0], dir = 0;
   for (const v of u) {

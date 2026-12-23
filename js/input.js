@@ -39,7 +39,7 @@ function addPoint(a, e) {
 }
 /** 보정 때문에 뒤처진 만큼 실제 펜촉까지 잇고, 화면 지연만큼 살짝 앞질러 그린다 */
 function tip(a) {
-  const r = a.last[2], v = Math.hypot(a.vx, a.vy), ms = cfg.fastInk ? 10 : 18, k = v ? Math.min(v * ms, 22 / S.cam.z) / v : 0;
+  const r = a.last[2], v = Math.hypot(a.vx, a.vy), ms = cfg.fastInk ? 10 : 16, k = v ? Math.min(v * ms, 22 / S.cam.z) / v : 0;
   return [a.rx, a.ry, r, a.rx + a.vx * k, a.ry + a.vy * k, r];
 }
 const eraserR = () => cfg.eraserSize / S.cam.z;
@@ -154,13 +154,13 @@ function finish(e) {
 }
 
 function endInk(a, e) {
-  const quick = a.far < 5 && now() - a.t0 < 250;
+  const quick = a.far <= 2 && now() - a.t0 < 250;
   if (a.type === 'pen' && quick && doubleTapped(a)) return;
   if (!a.shape && e && e.type === 'pointerup' && a.far > 1) {
     const [wx, wy] = toWorld(...pos(e)); // 보정 지연으로 끝이 짧아지지 않게 마지막 위치까지 잇는다
     a.p.push(wx, wy - topOf(a.page), a.last[2]);
   }
-  if (cfg.scratch && a.k !== 'hl' && !a.shape && isScratch(a.p)) {
+  if (cfg.scratch && a.k !== 'hl' && !a.shape && isScratch(a.p, 30 / S.cam.z)) {
     const [x0, y0, x1, y1] = bounds(a.p), g = 4;
     const inBox = o => { let c = 0; for (let i = 0; i < o.p.length; i += 3) if (o.p[i] > x0 - g && o.p[i] < x1 + g && o.p[i + 1] > y0 - g && o.p[i + 1] < y1 + g) c++; return c * 3 / o.p.length > .7; };
     const near = o => { for (let i = 0; i < o.p.length; i += 3) for (let j = 3; j < a.p.length; j += 3) if (segDist(o.p[i], o.p[i + 1], a.p[j - 3], a.p[j - 2], a.p[j], a.p[j + 1]) < 5) return true; return false; };
@@ -176,7 +176,7 @@ function endInk(a, e) {
 function doubleTapped(a) {
   const l = lastTap;
   lastTap = null;
-  if (cfg.doubleTap === 'none' || !l || now() - l.t > 380 || dist(a.x0, a.y0, l.x, l.y) > 7) return false;
+  if (cfg.doubleTap === 'none' || !l || a.far > 2 || now() - l.t > 260 || dist(a.x0, a.y0, l.x, l.y) > 3) return false;
   if (l.before && S.undo.at(-1) === l.before) { S.action = null; undo(); S.redo.pop(); emit('change'); }
   cfg.doubleTap === 'radial' ? radial.open(a.x0, a.y0) : run(cfg.doubleTap);
   return true;
@@ -229,7 +229,7 @@ function armHold() {
       navigator.vibrate?.(8);
       inkShape(a);
     }
-  }, a.far < 5 ? 480 : 420);
+  }, a.far < 5 ? 600 : 420);
 }
 
 /* ================= 펜 ================= */
@@ -258,7 +258,7 @@ function onPen(e) {
   } else if (pen.contact) {
     pen.contact = false; pen.upAt = now(); btnIgnore = side;
     if (radial.isOpen()) radial.release(...pos(e));
-    else if (e.type === 'pointercancel' && S.action?.far < 5) cancel();
+    else if (e.type === 'pointercancel' && S.action?.far < 5 && S.action.kind !== 'ink') cancel();
     else finish(e);
   } else {
     if (!side) {

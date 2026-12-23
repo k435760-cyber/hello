@@ -161,6 +161,7 @@ export function inkShape(a) {
 }
 /** 본 캔버스에 옮겨 그린 획이 화면에 나온 다음에 지워야 깜빡이지 않는다 */
 export function inkEnd(now) {
+  if (resizeLater) resize();
   if (now) return wipeInk();
   const t = ++inkToken;
   requestAnimationFrame(() => requestAnimationFrame(() => { if (t === inkToken) wipeInk(); }));
@@ -171,18 +172,22 @@ function frame() {
   if (dBase) { dBase = false; drawBase(); emit('view'); }
   if (dLive) { dLive = false; drawLive(); }
 }
-new ResizeObserver(() => {
+// 쓰는 도중 화면 크기가 바뀌면 획을 버리지 않고 다 쓴 다음에 맞춘다
+let resizeLater = false;
+function resize() {
+  if (S.action?.kind === 'ink') { resizeLater = true; return; }
+  resizeLater = false;
   const r = stage.getBoundingClientRect();
   if (!r.width || !r.height) return;
   const refit = Math.abs(S.cam.z - fitZoom()) < .001, [, wy] = toWorld(0, 0);
   W = r.width; H = r.height; dpr = Math.min(3, devicePixelRatio || 1);
-  if (S.action?.kind === 'ink') S.action = null;
   for (const c of [base, live, ink, tail]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
   if (!S.note) return;
   const z = refit ? fitZoom() : S.cam.z;
   setCam(S.cam.x, -wy * z, z);
   cancelAnimationFrame(raf); frame(); // 크기를 바꾸면 캔버스가 비므로 바로 채운다
-}).observe(stage);
+}
+new ResizeObserver(resize).observe(stage);
 
 /* ---------- 선택 ---------- */
 export function selBox() {

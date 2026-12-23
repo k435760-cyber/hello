@@ -36,12 +36,14 @@ export const deleteNote = note => tx((n, p) => { n.delete(note.id); for (const i
 
 const DEFAULTS = {
   finger: 'auto', penSeen: false, palm: 60, pressure: 1,
-  sideButton: 'eraser', buttonClick: 'toggleEraser', doubleTap: 'toggleEraser',
-  longPress: true, holdShape: true, fastInk: true, scratch: true, fingerTaps: true,
+  sideButton: 'eraser', buttonClick: 'toggleEraser', doubleTap: 'none',
+  longPress: true, holdShape: true, fastInk: false, scratch: true, fingerTaps: true,
   penKind: 'ball', color: '#1a1a1a', hlColor: '#ffd84d', size: 2.4, hlSize: 16, eraserSize: 14, eraserMode: 'stroke', paper: 'grid',
 };
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem('monun') || '{}'); } catch { /* 손상된 설정은 기본값으로 */ }
+// 1판의 기본값(더블탭·저지연)은 필기를 지우거나 가릴 수 있어 저장된 값도 한 번 되돌린다
+if (saved.rev !== 2) { delete saved.doubleTap; delete saved.fastInk; saved.rev = 2; }
 export const cfg = { ...DEFAULTS, ...saved };
 export function setCfg(patch) {
   Object.assign(cfg, patch);
