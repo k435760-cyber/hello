@@ -40,6 +40,10 @@ test('부분 지우개는 획을 둘로 나눈다', () => {
   assert.equal(r.length, 2);
   assert.ok(r[0].at(-3) <= 45 && r[1][0] >= 55);
 });
+test('부분 지우개가 스치기만 하면 그대로 둔다', () => {
+  assert.equal(cutStroke([0, 0, 1, 100, 0, 1], 0, 8, 100, 8, 5), null);
+  assert.deepEqual(cutStroke([0, 0, 1], -5, 0, 5, 0, 5), []);
+});
 test('벅벅 긋기', () => {
   const zig = Array.from({ length: 9 }, (_, i) => [i % 2 * 60, i * 3]);
   assert.ok(isScratch(noisy(zig, .5)));

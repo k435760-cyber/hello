@@ -32,7 +32,7 @@ export function solid(s, path = new Path2D()) {
   }
   return path;
 }
-function samples(p, sharp) {
+export function samples(p, sharp) {
   const n = p.length / 3;
   if (sharp || n < 3) return p;
   const s = [];
@@ -84,8 +84,7 @@ export function drawStroke(ctx, o) {
   ctx.fillStyle = o.c;
   if (o.k === 'hl') { ctx.globalAlpha = .45; ctx.globalCompositeOperation = 'multiply'; }
   else if (o.k === 'pencil') ctx.globalAlpha = .72;
-  ctx.fill(g.path);
-  ctx.restore();
+  try { ctx.fill(g.path); } finally { ctx.restore(); }
 }
 
 /** 가리기 테이프. 떼면(open) 자리만 옅게 남아 아래 내용이 보인다. */
@@ -149,15 +148,21 @@ function image(o) {
   else {
     imgs.set(k, im = new Image());
     im.big = o.t === 'i';
-    // 사진·PDF 는 펼치면 한 장에 십수 MB 라 최근 것만 남긴다
+    // 사진·PDF 는 펼치면 한 장에 십수 MB 라 오래된 것부터 버린다. 지금 화면에 쓰이는 것은 버리지 않는다
     let big = 0;
-    for (const [q, v] of [...imgs].reverse()) if (v.big ? ++big > 10 : imgs.size > 300) imgs.delete(q);
+    const t = performance.now();
+    for (const [q, v] of [...imgs].reverse()) if ((v.big ? ++big > 10 : imgs.size > 300) && v.complete && t - v.used > 4000) imgs.delete(q);
     im.onload = () => onImage();
     im.src = srcOf(o);
   }
+  im.used = performance.now();
   return im;
 }
-export const ready = objs => Promise.all(objs.filter(o => o.t === 'i' || o.t === 'f').map(o => image(o).decode().catch(() => {})));
+export const ready = objs => Promise.all(objs.filter(o => o.t === 'i' || o.t === 'f').map(async o => {
+  const im = image(o);
+  await im.decode().catch(() => {});
+  im.used = performance.now(); imgs.set(keyOf(o), im); // 곧바로 그릴 것이므로 그사이 버려지지 않게 한다
+}));
 
 /* ---------- 함수 그래프 ---------- */
 const fns = new Map();
@@ -170,9 +175,12 @@ function tick(span) {
   return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * b;
 }
 export function drawGraph(ctx, o) {
+  ctx.save();
+  try { graph(ctx, o); } finally { ctx.restore(); }
+}
+function graph(ctx, o) {
   const [xa, xb, ya, yb] = o.v, { w, h } = o;
   const X = x => (x - xa) / (xb - xa) * w, Y = y => h - (y - ya) / (yb - ya) * h;
-  ctx.save();
   ctx.translate(o.x, o.y);
   ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.fillStyle = '#fff'; ctx.fill(); ctx.clip();
   const sx = tick(xb - xa), sy = tick(yb - ya), fs = Math.max(7, Math.min(13, w / 28));
@@ -212,7 +220,6 @@ export function drawGraph(ctx, o) {
     }
     ctx.stroke();
   }
-  ctx.restore();
 }
 
 export function drawObj(ctx, o) {
@@ -282,7 +289,7 @@ export function drawPage(ctx, page, view, skip) {
     if (view) { const b = bbox(o); if (b[2] < view[0] || b[0] > view[2] || b[3] < view[1] || b[1] > view[3]) continue; }
     // 하나가 잘못돼도 나머지 내용은 그린다
     ctx.save();
-    try { drawObj(ctx, o); } catch (e) { console.error(e); if (o.t === 's' || o.t === 'g') ctx.restore(); }
+    try { drawObj(ctx, o); } catch (e) { console.error(e); }
     ctx.restore();
   }
   ctx.restore();

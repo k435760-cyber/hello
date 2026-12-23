@@ -83,11 +83,13 @@ export const textBox = init => modal(init ? '텍스트 고치기' : '텍스트',
   let sz = init?.sz ?? 22;
   const show = () => size.replaceChildren(...Object.entries(SIZES).map(([v, t]) => { const b = btn(t, () => { sz = +v; show(); }); b.setAttribute('aria-pressed', Math.abs(sz - v) < .5); return b; }));
   show();
-  ta.oninput = e => {
-    if (e.data !== '=' || e.isComposing) return;
+  // 휴대폰 키보드는 = 도 조합 입력으로 보내므로, 조합이 끝난 뒤에도 확인한다
+  const calc = e => {
+    if (e.isComposing || /^delete/.test(e.inputType ?? '') || ta.value[ta.selectionStart - 1] !== '=' || !/^(\n|$)/.test(ta.value.slice(ta.selectionStart))) return;
     const at = ta.selectionStart, line = ta.value.slice(ta.value.lastIndexOf('\n', at - 1) + 1, at), a = answer(line);
     if (a) ta.setRangeText(' ' + a, at, at, 'end');
   };
+  ta.oninput = calc; ta.addEventListener('compositionend', calc);
   const done = () => { const s = ta.value.replace(/\s+$/, ''); if (s) close({ s, sz }); else ta.focus(); };
   return [ta, size, foot(btn('취소', () => close()), btn(init ? '바꾸기' : '넣기', done, 'yes'))];
 });

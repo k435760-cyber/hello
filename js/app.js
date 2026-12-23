@@ -1,8 +1,8 @@
-import { S, on, emit, openNote, closeNote, flush, renameNote, setTool, undo, redo, commit, addPage, goPage, currentPage, topOf, view, pageIndex, setInset, setCam,
+import { S, on, emit, openNote, closeNote, flush, park, unsaved, renameNote, setTool, undo, redo, commit, addPage, goPage, currentPage, topOf, view, pageIndex, setInset, setCam,
   selBox, select, canRotate, straighten, mapSel, addObjs, paste, transform, viewCenter, newPage, makeThumb, toggleRuler, allTapes } from './editor.js';
 import { listNotes, getNote, loadPages, listOld, patchNotes, listFolders, editFolders, saveNote, deleteNote, uid, cfg, setCfg } from './store.js';
 import { h, icon, FOLDS, confirmBox, renameBox, folderBox, moveBox, historyBox, formulaBox, graphBox, textBox, papersBox, exportBox, settingsBox } from './dialogs.js';
-import { initInput } from './input.js';
+import { initInput, release } from './input.js';
 import { radial, INKS } from './radial.js';
 import { drawPage, drawStroke, layoutText, ready, PW, PH, PAPERS } from './render.js';
 import { toPDF, toPNG, deliver, parseBackup } from './export.js';
@@ -24,6 +24,8 @@ on('added', () => {
   });
 });
 const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e.message || '오류가 발생했습니다'); } };
+/** 처리 중에 또 누른 것은 무시한다 */
+const once = fn => { let busy = false; return guard(async (...a) => { if (busy) return; busy = true; try { return await fn(...a); } finally { busy = false; } }); };
 const svg = id => icon(id);
 
 /* ================= 노트 목록 ================= */
@@ -41,6 +43,7 @@ async function showHome() {
   [notes, folders] = await Promise.all([listNotes(), listFolders()]);
   const old = notes.filter(n => n.trash && Date.now() - n.trash > KEEP_DAYS * DAY);
   if (old.length) { for (const n of old) await deleteNote(n); notes = notes.filter(n => !old.includes(n)); }
+  if (S.note) return; // 목록을 읽는 사이에 노트를 열었다
   if (place.k === 'folder' && !folderOf(place.id)) place = { k: 'all' };
   if (picked) picked = new Set([...picked].filter(id => notes.some(n => n.id === id)));
   $('editor').hidden = true; $('home').hidden = false;
@@ -68,19 +71,26 @@ function card(n) {
   b.dataset.id = n.id;
   return b;
 }
+/** 검색은 휴지통 밖의 모든 노트에서 한다 */
+const inTrash = () => place.k === 'trash' && !searching;
+let shown = []; // 지금 목록에 보이는 노트
 function renderHome() {
-  const q = $('search').value.trim().toLowerCase(), trash = place.k === 'trash';
-  const list = searching && q ? notes.filter(n => !n.trash && n.title.toLowerCase().includes(q)) : notes.filter(n => within(n, place));
+  const q = $('search').value.trim().toLowerCase(), trash = inTrash();
+  const list = shown = searching ? notes.filter(n => !n.trash && n.title.toLowerCase().includes(q)) : notes.filter(n => within(n, place));
   if (trash) list.sort((a, b) => b.trash - a.trash); else if (cfg.sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title, 'ko', { numeric: true }));
-  const name = picked ? picked.size ? `${picked.size}개 선택됨` : '노트 선택' : searching ? '검색' : place.k === 'folder' ? folderOf(place.id).name : PLACES[place.k].name;
-  $('hero').firstElementChild.textContent = $('small').textContent = name;
-  $('count').textContent = trash && list.length ? `${KEEP_DAYS}일이 지나면 완전히 삭제됩니다` : `노트 ${list.length}개`;
   const groups = new Map();
   for (const n of list) { const s = trash || cfg.sort === 'title' ? '' : section(n.updated); groups.set(s, [...(groups.get(s) ?? []), n]); }
   $('grid').className = picked ? 'picking' : '';
   $('grid').replaceChildren(...[...groups].flatMap(([s, l]) => [...(s ? [h('h2', {}, s)] : []), h('div', { className: cfg.layout === 'list' ? 'rows' : 'cards' }, l.map(card))]),
     ...(list.length ? [] : [h('p', { className: 'empty' }, searching ? '검색 결과 없음' : trash ? '휴지통이 비어 있음' : '노트 없음')]));
-  $('dock').hidden = !!picked || searching; $('newNote').hidden = trash; $('searchBar').hidden = !searching;
+  renderHead();
+}
+function renderHead() {
+  const trash = inTrash(), list = shown;
+  const name = picked ? picked.size ? `${picked.size}개 선택됨` : '노트 선택' : searching ? '검색' : place.k === 'folder' ? folderOf(place.id).name : PLACES[place.k].name;
+  $('hero').firstElementChild.textContent = $('small').textContent = name;
+  $('count').textContent = trash && list.length ? `${KEEP_DAYS}일이 지나면 완전히 삭제됩니다` : `노트 ${list.length}개`;
+  $('dock').hidden = !!picked || searching; $('newNote').hidden = $('searchBtn').hidden = trash; $('searchBar').hidden = !searching || !!picked;
   $('pdfBtn').hidden = trash || !!picked;
   const m = $('menuBtn'); m.classList.toggle('end', !!picked); m.replaceChildren(svg(picked ? 'close' : 'menu')); m.setAttribute('aria-label', picked ? '선택 취소' : '보관함 열기');
   renderDrawer(); renderPicked(list);
@@ -98,7 +108,7 @@ function renderDrawer() {
     ...folders.map(f => row('folder', f.name, count({ k: 'folder', id: f.id }), go({ k: 'folder', id: f.id }), place.id === f.id, f.c)),
     row('plus', '새 폴더', '', () => addFolder()), h('hr'), row('gear', '설정', '', () => { drawer(false); settings(); }));
 }
-function drawer(open) { $('drawer').classList.toggle('open', open); $('shade').hidden = !open; arm(); }
+function drawer(open) { $('drawer').classList.toggle('open', open); $('shade').hidden = !open; }
 $('menuBtn').onclick = () => picked ? pick(null) : drawer(true);
 $('shade').onclick = () => drawer(false);
 $('list').onscroll = () => $('list').classList.toggle('down', $('list').scrollTop > $('hero').offsetHeight - 40);
@@ -106,19 +116,19 @@ $('list').onscroll = () => $('list').classList.toggle('down', $('list').scrollTo
 const saveFolder = (f, patch) => editFolders(l => l.map(q => q.id === f.id ? { ...q, ...patch } : q));
 const addFolder = guard(async () => {
   const r = await folderBox(null, folders.length);
-  if (!r) return null;
+  if (!r) return undefined;
   const f = { id: uid(), ...r };
   await editFolders(l => [...l, f]); await showHome();
   return f.id;
 });
 $('homeMore').onclick = () => {
-  const f = place.k === 'folder' && folderOf(place.id), all = notes.filter(n => within(n, place));
+  const f = place.k === 'folder' && !searching && folderOf(place.id), all = shown;
   if (picked) return menu($('homeMore'), [['모두 선택', () => pick(all.map(n => n.id))]]);
   menu($('homeMore'), [
     ...(all.length ? [['선택', () => pick([])]] : []),
     ...(f ? [['폴더 편집', guard(async () => { const r = await folderBox(f); if (r) { await saveFolder(f, r); await showHome(); } })],
       ['폴더 삭제', guard(async () => { if (await confirmBox('폴더 삭제', `'${f.name}' 폴더만 지우고 안의 노트는 남깁니다.`, '삭제')) { await editFolders(l => l.filter(q => q.id !== f.id)); await showHome(); } })]] : []),
-    ...(place.k === 'trash' ? all.length ? [['휴지통 비우기', () => erase(all)]] : [] : [
+    ...(inTrash() ? all.length ? [['휴지통 비우기', () => erase(all)]] : [] : [
       [cfg.layout === 'list' ? '격자로 보기' : '목록으로 보기', () => { setCfg({ layout: cfg.layout === 'list' ? 'grid' : 'list' }); renderHome(); }],
       [cfg.sort === 'title' ? '최근 수정순' : '이름순', () => { setCfg({ sort: cfg.sort === 'title' ? 'updated' : 'title' }); renderHome(); }]]),
     ['설정', settings]]);
@@ -132,7 +142,7 @@ function renderPicked(list) {
   if (!picked) return;
   const b = (ic, label, fn, off = !ids.length) => h('button', { disabled: off, onclick: guard(fn) }, svg(ic), label), done = async msg => { picked = null; await showHome(); if (msg) toast(...msg); };
   const patch = (p, back, msg) => async () => { await patchNotes(ids, p); await done(msg && [msg, '되돌리기', guard(async () => { await patchNotes(ids, back); await showHome(); })]); };
-  el.replaceChildren(...(place.k === 'trash' ? [b('undo', '복원', patch({ trash: null })), b('trash', '완전히 삭제', () => erase(sel))] : [
+  el.replaceChildren(...(inTrash() ? [b('undo', '복원', patch({ trash: null })), b('trash', '완전히 삭제', () => erase(sel))] : [
     b('move', '이동', async () => {
       let to = await moveBox(folders, sel.length === 1 ? sel[0].folder : undefined);
       if (to === '+') to = await addFolder();
@@ -152,7 +162,7 @@ const erase = guard(async list => {
 let pressT = 0, pressed = null;
 const cardAt = e => e.target.closest?.('.note');
 const longPick = c => { pressed = c.dataset.id; navigator.vibrate?.(12); if (!picked) pick([pressed]); else toggle1(pressed); };
-const toggle1 = id => { picked.has(id) ? picked.delete(id) : picked.add(id); renderHome(); };
+const toggle1 = id => { picked.has(id) ? picked.delete(id) : picked.add(id); renderHead(); for (const c of $('grid').querySelectorAll('.note')) c.setAttribute('aria-selected', picked.has(c.dataset.id)); };
 $('grid').addEventListener('pointerdown', e => { const c = cardAt(e); pressed = null; clearTimeout(pressT); if (c && e.button === 0) pressT = setTimeout(() => longPick(c), 460); });
 for (const t of ['pointerup', 'pointercancel', 'pointerleave']) $('grid').addEventListener(t, () => clearTimeout(pressT));
 $('list').addEventListener('scroll', () => clearTimeout(pressT));
@@ -161,7 +171,7 @@ $('grid').addEventListener('click', e => {
   const c = cardAt(e), id = c?.dataset.id;
   if (!c) return;
   if (pressed) { pressed = null; return; } // 방금 길게 눌러 고른 손가락을 뗀 것
-  if (picked) toggle1(id); else if (place.k === 'trash' && !searching) pick([id]); else open({ id });
+  if (picked) toggle1(id); else if (inTrash()) pick([id]); else tapOpen({ id });
 });
 
 /* 검색 */
@@ -173,13 +183,13 @@ $('searchBar').onsubmit = e => { e.preventDefault(); $('search').blur(); };
 
 /* ================= 열고 닫기 ================= */
 async function make(title, pages) {
-  const note = { id: uid(), title, order: pages.map(p => p.id), updated: Date.now(), ...(place.k === 'folder' && { folder: place.id }), ...await makeThumb(pages[0]) };
+  const note = { id: uid(), title, order: pages.map(p => p.id), updated: Date.now(), ...(place.k === 'folder' && { folder: place.id }), ...(place.k === 'fav' && { fav: true }), ...await makeThumb(pages[0]) };
   await saveNote(note, { changed: pages });
   navigator.storage?.persist?.().catch(() => {}); // 브라우저가 임의로 비우지 않게 요청
   return note;
 }
-$('newNote').onclick = guard(async () => { const d = new Date(); await open(await make(`${d.getMonth() + 1}월 ${d.getDate()}일`, [newPage()])); });
-const open = guard(async listed => {
+$('newNote').onclick = once(async () => { const d = new Date(); await open(await make(`${d.getMonth() + 1}월 ${d.getDate()}일`, [newPage()])); });
+async function open(listed) {
   const n = await getNote(listed.id); // 목록이 오래됐을 수 있으니 최신 정보로 연다
   if (!n) { await showHome(); throw new Error('삭제된 노트입니다'); }
   const pages = await loadPages(n);
@@ -187,37 +197,54 @@ const open = guard(async listed => {
   $('home').hidden = true; $('editor').hidden = false; $('sorter').hidden = true;
   $('title').value = n.title; $('saveState').textContent = '';
   reading(false); layout();
-  openNote(n, pages); setTool('pen'); sync(); arm();
-});
-const leave = guard(async () => {
+  release(); openNote(n, pages); setTool('pen'); sync(); arm();
+}
+const tapOpen = once(open);
+const leave = once(async () => {
   radial.close(); closePop();
   if ($('title') === document.activeElement) $('title').blur();
-  if (await closeNote()) { reading(false); await showHome(); }
+  release();
+  if (await closeNote()) { closePop(); reading(false); await showHome(); } // 저장하는 사이에 연 메뉴도 닫는다
 });
 $('back').onclick = leave;
-$('title').onchange = () => { $('title').value = $('title').value.trim() || '제목 없음'; renameNote($('title').value); };
+$('title').oninput = () => renameNote($('title').value.trim() || '제목 없음'); // 입력하는 대로 저장한다
+$('title').onchange = () => { $('title').value = $('title').value.trim() || '제목 없음'; };
 $('title').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 
-/* 뒤로 가기: 앱을 나가지 않고 열려 있는 것부터 하나씩 닫는다 */
-const deep = () => !$('editor').hidden || !!picked || searching || $('drawer').classList.contains('open') || place.k !== 'all';
-let armed = !!window.history.state?.in, skip = 0;
+/* 뒤로 가기: 열려 있는 겹 하나마다 방문 기록을 하나씩 두고, 뒤로 갈 때마다 맨 위의 겹을 닫는다 */
+const inEditor = () => !$('editor').hidden;
+const layers = () => [place.k !== 'all', searching, !!picked, $('drawer').classList.contains('open'), inEditor(), inEditor() && S.read, inEditor() && !$('sorter').hidden, !!popFor, $('dlg').open].filter(Boolean).length;
+const depth = () => window.history.state?.in ?? 0;
+let going = 0, target = 0; // 기록을 되돌리는 중. 끝나기 전에 새 기록을 넣으면 순서가 어긋난다
 function arm() {
-  if (deep() && !armed) { armed = true; window.history.pushState({ in: 1 }, ''); }
-  else if (!deep() && armed) { armed = false; skip++; window.history.back(); }
+  if (going) return;
+  const want = layers();
+  for (let d = depth(); d < want;) window.history.pushState({ in: ++d }, '');
+  if (depth() > want) {
+    going = setTimeout(() => { going = 0; arm(); }, 1000); // 이동이 무시된 경우
+    target = want;
+    window.history.go(want - depth());
+  }
+}
+async function closeTop() {
+  if ($('dlg').open) $('dlg').close();
+  else if (popFor) closePop();
+  else if (inEditor()) { if (!$('sorter').hidden) $('sorter').hidden = true; else if (S.read) reading(false); else await leave(); }
+  else if ($('drawer').classList.contains('open')) drawer(false);
+  else if (picked) pick(null);
+  else if (searching) { endSearch(); renderHome(); }
+  else if (place.k !== 'all') { place = { k: 'all' }; renderHome(); }
 }
 addEventListener('popstate', async () => {
-  armed = false;
-  if (skip) skip--;
-  else if ($('dlg').open) $('dlg').close();
-  else if (popFor) closePop();
-  else if (!$('editor').hidden) {
-    if (!$('sorter').hidden) $('sorter').hidden = true; else if (S.read) reading(false); else await leave();
-  } else if ($('drawer').classList.contains('open')) return drawer(false);
-  else if (picked) return pick(null);
-  else if (searching) { endSearch(); renderHome(); }
-  else { place = { k: 'all' }; renderHome(); }
+  if (going) {
+    if (depth() > target) return; // 사용자의 뒤로 가기가 먼저 도착했다. 되돌리던 것이 끝날 때까지 기다린다
+    clearTimeout(going); going = 0;
+  }
+  else for (let n = layers(); n > depth(); n = layers()) { await closeTop(); if (layers() >= n) break; }
   arm();
 });
+const seen = new MutationObserver(arm);
+for (const id of ['editor', 'sorter', 'drawer', 'pop', 'dlg']) seen.observe($(id), { attributes: true, attributeFilter: ['hidden', 'class', 'open'] });
 
 /* ================= 팝업 메뉴 ================= */
 const popEl = $('pop');
@@ -332,7 +359,9 @@ function options() {
   $('quick').replaceChildren(...COLORS[key].slice(0, 5).map(c => swatch(key, c, S.prevDraw)));
   if (popFor && panel && $('tools').contains(popFor)) { if (popFor.dataset.tool === S.tool) showPanel(popFor, panel); else closePop(); }
 }
-function sync() { $('undo').disabled = !S.undo.length; $('redo').disabled = !S.redo.length; if (!$('sorter').hidden) sorter(); }
+function sync() {
+  if (S.note && document.activeElement !== $('title') && $('title').value !== S.note.title) $('title').value = S.note.title; // 다른 창에서 제목을 바꾼 경우
+  $('undo').disabled = !S.undo.length; $('redo').disabled = !S.redo.length; if (!$('sorter').hidden) sorter(); }
 on('tool', options);
 on('change', sync);
 on('save', m => { $('saveState').textContent = m === '저장됨' ? '' : m; });
@@ -350,6 +379,7 @@ new ResizeObserver(layout).observe($('stage'));
 
 /* 읽기 모드: 손가락이나 펜이 닿아도 써지지 않는다. 테이프는 떼어 볼 수 있다 */
 function reading(on) {
+  release(); // 쓰던 중이면 거기까지 마무리한다
   S.read = on; $('editor').classList.toggle('read', on);
   const b = $('readBtn'); b.replaceChildren(svg(on ? 'pen' : 'read')); b.setAttribute('aria-label', on ? '필기로 돌아가기' : '읽기 모드');
   if (S.note) { closePop(); radial.close(); select(null, []); layout(); setCam(S.cam.x, S.cam.y); }
@@ -439,13 +469,15 @@ $('pickPdf').onchange = guard(async e => {
 
 /* ================= 페이지 ================= */
 const thumbs = new WeakMap(), TW = 240;
+let drawing = Promise.resolve();
 // 화면에 보이는 쪽만 그린다. 쪽이 많은 PDF 도 바로 열린다
 const eye = new IntersectionObserver(l => { for (const { isIntersecting, target } of l) if (isIntersecting) { eye.unobserve(target); target.draw(); } }, { rootMargin: '300px' });
 function thumb(p) {
   if (thumbs.has(p)) return thumbs.get(p);
   const c = h('canvas', { width: TW, height: Math.round(TW * PH / PW) }), x = c.getContext('2d');
   const draw = () => { x.setTransform(TW / PW, 0, 0, TW / PW, 0, 0); drawPage(x, p); };
-  c.draw = () => { draw(); ready(p.objs).then(draw); };
+  // 사진과 PDF 는 한 장씩 차례로 펼친다. 한꺼번에 펼치면 메모리가 모자란다
+  c.draw = () => { draw(); if (p.objs.some(o => o.t === 'i' || o.t === 'f')) drawing = drawing.then(() => ready(p.objs)).then(draw).catch(console.error); };
   eye.observe(c); thumbs.set(p, c);
   return c;
 }
@@ -466,27 +498,33 @@ function sorter() {
       h('div', {}, String(i + 1), h('button', { className: 'ico', 'aria-label': `${i + 1}쪽 메뉴`, onclick: e => menu(e.currentTarget, [
         [p.mark ? '북마크 해제' : '북마크', () => mark(i)], ...(i ? [['앞으로 옮기기', () => swap(i, i - 1)]] : []), ...(i < S.pages.length - 1 ? [['뒤로 옮기기', () => swap(i, i + 1)]] : []),
         ['복제', () => commit([...S.pages.slice(0, i + 1), { ...p, id: uid() }, ...S.pages.slice(i + 1)])], ['종이 바꾸기', guard(() => changePaper(i))],
-        ...(S.pages.length > 1 ? [['삭제', () => { select(null, []); commit(S.pages.filter(q => q !== p)); toast('페이지 삭제됨', '되돌리기', undo); }]] : [])]) }, svg('more')))))) : h('p', { className: 'empty' }, '북마크한 페이지 없음'),
+        ...(S.pages.length > 1 ? [['삭제', () => {
+          const note = S.note;
+          select(null, []); commit(S.pages.filter(q => q !== p));
+          // 그사이 더 썼어도 지운 쪽만 되살린다
+          toast('페이지 삭제됨', '되돌리기', () => { if (S.note === note && !S.pages.some(q => q.id === p.id)) commit([...S.pages.slice(0, i), p, ...S.pages.slice(i)]); });
+        }]] : [])]) }, svg('more')))))) : h('p', { className: 'empty' }, '북마크한 페이지 없음'),
     h('button', { className: 'glass add', onclick: guard(() => paperPage(currentPage() + 1)) }, '페이지 추가'));
   $('sorter').scrollTop = y;
 }
 $('pagesBtn').onclick = () => { onlyMarks = false; $('sorter').hidden = false; sorter(); $('sorter').querySelector('.cur')?.scrollIntoView({ block: 'center' }); };
 
 /* ================= 내보내기·백업·설정 ================= */
-const pack = list => new Blob([JSON.stringify({ app: 'monun', version: 1, notes: list })], { type: 'application/json' });
+// 사진이 많으면 한 문자열에 다 담을 수 없으므로 노트마다 나눠서 만든다
+const pack = list => new Blob(['{"app":"monun","version":1,"notes":[', ...list.flatMap((n, i) => [i ? ',' : '', n instanceof Blob ? n : JSON.stringify(n)]), ']}'], { type: 'application/json' });
 const bare = pages => pages.map(({ paper, objs, mark }) => ({ paper, objs, ...(mark && { mark }) }));
 const share = guard(async () => {
   const kind = await exportBox(), name = S.note?.title || '노트';
   if (!kind) return;
   toast('만드는 중');
-  if (kind === 'pdf') await deliver(await toPDF(S.pages), name + '.pdf');
+  if (kind === 'pdf') await deliver(await toPDF(S.pages, (i, n) => n > 3 && toast(`${n}쪽 중 ${i}쪽 만드는 중`)), name + '.pdf');
   else if (kind === 'png') await deliver(await toPNG(S.pages[currentPage()]), `${name} ${currentPage() + 1}.png`);
   else await deliver(pack([{ title: name, pages: bare(S.pages) }]), name + '.monun.json');
 });
 const exportAll = guard(async () => {
   await flush();
   const all = [], names = new Map((await listFolders()).map(f => [f.id, f.name]));
-  for (const n of await listNotes()) if (!n.trash) all.push({ title: n.title, fav: !!n.fav, folder: names.get(n.folder) ?? null, pages: bare(await loadPages(n)) });
+  for (const n of await listNotes()) if (!n.trash) all.push(new Blob([JSON.stringify({ title: n.title, updated: n.updated, fav: !!n.fav, folder: names.get(n.folder) ?? null, pages: bare(await loadPages(n)) })]));
   if (!all.length) return toast('백업할 노트 없음');
   await deliver(pack(all), `모눈 백업 ${new Date().toISOString().slice(0, 10)}.monun.json`);
 });
@@ -498,8 +536,8 @@ $('pickBackup').onchange = guard(async e => {
   await editFolders(l => [...l, ...want.filter(n => !l.some(q => q.name === n)).map((name, i) => ({ id: uid(), name, c: FOLDS[(l.length + i) % FOLDS.length] }))]);
   const ids = new Map((await listFolders()).map(q => [q.name, q.id]));
   for (const n of list) {
-    const pages = n.pages.map(p => ({ id: uid(), paper: p.paper in PAPERS ? p.paper : 'blank', objs: p.objs, ...(p.mark && { mark: true }) }));
-    await saveNote({ id: uid(), title: n.title, fav: !!n.fav, folder: ids.get(n.folder) ?? null, order: pages.map(p => p.id), updated: Date.now(), ...await makeThumb(pages[0]) }, { changed: pages });
+    const pages = n.pages.map(p => ({ id: uid(), paper: Object.hasOwn(PAPERS, p.paper) ? p.paper : 'blank', objs: p.objs, ...(p.mark && { mark: true }) }));
+    await saveNote({ id: uid(), title: n.title, fav: !!n.fav, folder: ids.get(n.folder) ?? null, order: pages.map(p => p.id), updated: Number.isFinite(n.updated) ? Math.min(n.updated, Date.now()) : Date.now(), ...await makeThumb(pages[0]) }, { changed: pages });
   }
   if (S.note && !await closeNote()) return;
   place = { k: 'all' }; await showHome();
@@ -511,7 +549,8 @@ async function settings() {
 }
 
 /* ================= 시작 ================= */
-addEventListener('visibilitychange', () => { if (document.hidden) flush(); else homeAgain(); });
+let freshApp = () => {};
+addEventListener('visibilitychange', () => { if (document.hidden) park(); else { homeAgain(); freshApp(); } });
 const homeAgain = () => { if (!$('home').hidden && !document.querySelector('dialog[open]')) showHome().catch(console.error); };
 on('saved-elsewhere', homeAgain);
 addEventListener('pagehide', () => flush());
@@ -527,6 +566,9 @@ if ('serviceWorker' in navigator) {
       const w = reg.installing;
       w.addEventListener('statechange', () => { if (w.state === 'installed' && had) offer(w); });
     });
+    // 앱을 며칠씩 켜 두어도 새 버전을 알 수 있게 가끔 확인한다
+    let at = Date.now();
+    freshApp = () => { if (Date.now() - at > 36e5) { at = Date.now(); reg.update().catch(() => {}); } };
   }).catch(e => console.warn('오프라인 기능을 켜지 못함', e));
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) location.reload(); });
+  navigator.serviceWorker.addEventListener('controllerchange', async () => { if (had) { await flush(); if (!unsaved()) location.reload(); } }); // 저장하지 못한 내용이 있으면 새로고침하지 않는다
 }

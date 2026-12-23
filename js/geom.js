@@ -53,7 +53,7 @@ export function hitStroke(p, ax, ay, bx, by, rad) {
   return false;
 }
 
-/** 부분 지우기: 지워지고 남은 조각들의 점 배열을 돌려준다 */
+/** 부분 지우기: 지워지고 남은 조각들의 점 배열. 지워진 곳이 없으면 null */
 export function cutStroke(p, ax, ay, bx, by, rad) {
   const d = densify(p, Math.max(1, rad / 4)), runs = [];
   let run = [];
@@ -62,7 +62,8 @@ export function cutStroke(p, ax, ay, bx, by, rad) {
     else run.push(d[i], d[i + 1], d[i + 2]);
   }
   if (run.length) runs.push(run);
-  return runs.filter(r => r.length > 3 || p.length === 3);
+  if (runs.length === 1 && runs[0].length === d.length) return null;
+  return runs.filter(r => r.length > 3 || p.length === 3).map(r => r.map(v => Math.round(v * 100) / 100));
 }
 
 /** 벅벅 긋기(스크래치 아웃) 판별: 진행축을 따라 여러 번 왕복했는가 */

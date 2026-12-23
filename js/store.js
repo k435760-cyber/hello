@@ -6,12 +6,21 @@ const open = () => db ??= new Promise((ok, no) => {
     r.result.createObjectStore('notes', { keyPath: 'id' });
     r.result.createObjectStore('pages', { keyPath: 'id' }).createIndex('note', 'note');
   };
-  r.onsuccess = () => ok(r.result);
+  r.onsuccess = () => {
+    // 앱이 뒤로 가 있는 동안 브라우저가 연결을 끊을 수 있다. 다음에 쓸 때 새로 연다
+    r.result.onclose = () => { db = null; };
+    r.result.onversionchange = () => { r.result.close(); db = null; };
+    ok(r.result);
+  };
   r.onerror = () => { db = null; no(r.error); };
 });
+async function begin(names, mode) {
+  try { return (await open()).transaction(names, mode); }
+  catch (e) { if (e?.name !== 'InvalidStateError') throw e; db = null; return (await open()).transaction(names, mode); }
+}
 const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 async function tx(fn) {
-  const t = (await open()).transaction(['notes', 'pages'], 'readwrite');
+  const t = await begin(['notes', 'pages'], 'readwrite');
   return new Promise((ok, no) => {
     let out;
     t.oncomplete = () => ok(out); t.onerror = t.onabort = () => no(t.error);
@@ -19,7 +28,7 @@ async function tx(fn) {
     fn(t.objectStore('notes'), t.objectStore('pages')).then(v => { out = v; }, e => { no(e); try { t.abort(); } catch { /* 이미 끝남 */ } });
   });
 }
-const store = async n => (await open()).transaction(n).objectStore(n);
+const store = async n => (await begin(n)).objectStore(n);
 
 const FOLDERS = '~folders'; // 폴더 목록은 notes 저장소의 특별한 레코드 하나에 둔다
 export const uid = () => crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -73,7 +82,7 @@ export const saveNote = (note, { changed = [], removed = [], all = changed, own,
     }
   }
   // own: 편집기가 바꾼 항목만 쓴다. 폴더·즐겨찾기처럼 목록에서 바꾼 값은 건드리지 않는다
-  const meta = cur && own ? { ...cur, ...Object.fromEntries(own.map(k => [k, note[k]])) } : note;
+  const meta = cur && own ? { ...cur, ...Object.fromEntries(own.map(k => [k, note[k]])), ...(changed.length && cur.trash && { trash: null }) } : note; // 휴지통에 넣은 노트를 계속 쓰면 되살린다
   n.put({ ...meta, order, rev });
   return { rev, conflict };
 });

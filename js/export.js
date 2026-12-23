@@ -5,7 +5,7 @@ const blobOf = (c, type, q) => new Promise((ok, no) => c.toBlob(b => b ? ok(b) :
 export const toPNG = async page => blobOf(await pageCanvas(page, 2.5), 'image/png');
 
 /** 페이지마다 JPEG 한 장을 담는 최소 PDF 작성기 */
-export async function toPDF(pages) {
+export async function toPDF(pages, progress) {
   const enc = new TextEncoder(), parts = [], offs = [];
   let len = 0;
   const put = d => { const b = typeof d === 'string' ? enc.encode(d) : d; parts.push(b); len += b.length; };
@@ -15,6 +15,7 @@ export async function toPDF(pages) {
   obj(1, () => put('<</Type/Catalog/Pages 2 0 R>>'));
   obj(2, () => put(`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}]>>`));
   for (let i = 0; i < pages.length; i++) {
+    progress?.(i + 1, pages.length);
     const id = 3 + i * 3, c = await pageCanvas(pages[i], 2.5);
     const jpg = new Uint8Array(await (await blobOf(c, 'image/jpeg', .92)).arrayBuffer());
     const draw = `q ${W} 0 0 ${H} 0 0 cm /I Do Q`;
@@ -47,7 +48,7 @@ export async function deliver(blob, name) {
 const num = v => typeof v === 'number' && Number.isFinite(v);
 const str = v => typeof v === 'string';
 const validObj = o => o && (
-  o.t === 's' ? str(o.c) && Array.isArray(o.p) && o.p.length >= 3 && o.p.length % 3 === 0 && o.p.every(num)
+  o.t === 's' ? str(o.c) && Array.isArray(o.p) && o.p.length >= 3 && o.p.length % 3 === 0 && o.p.every(num) && (o.d == null || num(o.u))
     : [o.x, o.y, o.w, o.h].every(num) && (
       o.t === 'f' ? str(o.svg) && str(o.tex) && str(o.c)
         : o.t === 'x' ? Array.isArray(o.ln) && o.ln.every(str) && num(o.sz) && str(o.c) && str(o.s)

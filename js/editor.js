@@ -34,6 +34,13 @@ export function pageAt(wx, wy) {
   const i = Math.floor(wy / (PH + GAP));
   return S.pages[i] && wx >= 0 && wx <= PW && wy - topOf(i) <= PH ? i : -1;
 }
+/** 종이 가장자리를 살짝 벗어난 곳에서 시작해도 가까운 쪽에 쓴다 */
+export function pageNear(wx, wy, tol) {
+  const x = Math.max(0, Math.min(PW, wx));
+  if (Math.abs(x - wx) > tol) return -1;
+  for (const y of [wy, wy - tol, wy + tol]) { const i = pageAt(x, y); if (i >= 0) return i; }
+  return -1;
+}
 export const currentPage = () => Math.max(0, Math.min(S.pages.length - 1, Math.floor(toWorld(0, H * .45)[1] / (PH + GAP))));
 const ADD_W = 260; // 손바닥에 스치지 않도록 가운데 버튼만 반응한다
 export const inAddStrip = (wx, wy) => Math.abs(wx - PW / 2) <= ADD_W / 2 && wy >= topOf(S.pages.length) && wy <= topOf(S.pages.length) + ADD_H - 12;
@@ -61,7 +68,7 @@ export function setInset(t, b) {
   if (t === S.inset.t && b === S.inset.b) return;
   const atTop = Math.abs(S.cam.y - S.inset.t) < 1;
   S.inset = { t, b };
-  if (S.note) setCam(S.cam.x, atTop ? t : S.cam.y);
+  if (S.note && S.action?.kind !== 'ink') setCam(S.cam.x, atTop ? t : S.cam.y);
 }
 
 /* ---------- 렌더링 ---------- */
@@ -134,7 +141,7 @@ function drawLive() {
     lc.fillStyle = '#fff'; lc.beginPath(); lc.arc(b[2], b[3], 7 / z, 0, 7); lc.fill(); lc.stroke();
     if (canRotate()) {
       const [hx, hy] = rotHandle(b);
-      lc.beginPath(); lc.moveTo(hx, b[1]); lc.lineTo(hx, hy); lc.stroke();
+      lc.beginPath(); lc.moveTo(hx, hy < b[1] ? b[1] : b[3]); lc.lineTo(hx, hy); lc.stroke();
       lc.beginPath(); lc.arc(hx, hy, 7 / z, 0, 7); lc.fill(); lc.stroke();
     }
   }
@@ -229,6 +236,7 @@ function resize() {
   W = r.width; H = r.height; dpr = Math.min(3, devicePixelRatio || 1);
   for (const c of [base, live, ink, tail]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
   if (!S.note) return;
+  if (S.ruler) { S.ruler.x = Math.max(30, Math.min(W - 30, S.ruler.x)); S.ruler.y = Math.max(80, Math.min(H - 80, S.ruler.y)); } // 화면을 돌려도 자를 잃어버리지 않게
   const z = refit ? fitZoom() : S.cam.z;
   setCam(S.cam.x, -wy * z, z);
   cancelAnimationFrame(raf); frame(); // 크기를 바꾸면 캔버스가 비므로 바로 채운다
@@ -243,7 +251,8 @@ export function selBox() {
 }
 export function select(page, objs) { S.sel = objs.length ? { page, objs } : null; redrawLive(); emit('sel'); }
 export const canRotate = () => !!S.sel && S.sel.objs.every(o => o.t === 's');
-export const rotHandle = b => [(b[0] + b[2]) / 2, b[1] - 26 / S.cam.z];
+/** 회전 손잡이. 위에 자리가 없으면 아래에 단다 */
+export const rotHandle = b => { const g = 26 / S.cam.z; return [(b[0] + b[2]) / 2, b[1] - g > 4 ? b[1] - g : b[3] + g]; };
 export function rotateSel(a) {
   const b = unionBox(S.sel.objs), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
   mapSel(o => o.t === 's' ? { ...o, p: rotate(o.p, a, cx, cy) } : { ...o });
@@ -289,7 +298,9 @@ export function tapTape(x, y) {
   if (i < 0) return false;
   const py = wy - topOf(i), hit = S.pages[i].objs.filter(o => o.k === 'tape' && onTape(o, wx, py)).at(-1);
   if (!hit) return false;
-  S.pages = withPage(S.pages[i].id, p => p.objs.map(o => o === hit ? { ...o, open: !o.open } : o)); touch();
+  S.pages = withPage(S.pages[i].id, p => p.objs.map(o => o === hit ? { ...o, open: !o.open } : o));
+  if (S.sel) select(null, []);
+  touch();
   return true;
 }
 function onTape({ p }, x, y) {
@@ -299,6 +310,7 @@ function onTape({ p }, x, y) {
 }
 export function allTapes(open) {
   S.pages = S.pages.map(p => p.objs.some(o => o.k === 'tape' && !!o.open !== open) ? { ...p, objs: p.objs.map(o => o.k === 'tape' ? { ...o, open } : o) } : p);
+  if (S.sel) select(null, []);
   touch();
 }
 
@@ -333,7 +345,11 @@ function touch(render = true) {
 }
 function step(from, to) {
   if (S.action || !from.length) return;
+  const now = new Map(S.pages.flatMap(p => p.objs).filter(o => o.k === 'tape').map(o => [o.p, !!o.open]));
   to.push(S.pages); S.pages = from.pop();
+  // 떼거나 붙인 테이프는 실행 취소와 상관없이 지금 상태를 유지한다
+  const differs = o => o.k === 'tape' && now.has(o.p) && now.get(o.p) !== !!o.open;
+  if (now.size) S.pages = S.pages.map(p => p.objs.some(differs) ? { ...p, objs: p.objs.map(o => differs(o) ? { ...o, open: now.get(o.p) } : o) } : p);
   select(null, []); touch();
 }
 export const undo = () => step(S.undo, S.redo);
@@ -352,7 +368,7 @@ export function addPage(at = S.pages.length, paper = S.pages[Math.max(0, at - 1)
 }
 
 /* ---------- 저장 ---------- */
-let dirty = false, timer = 0, chain = Promise.resolve(), stored = [], thumbOf = null, base_ = null;
+let dirty = false, failed = false, complained = false, timer = 0, chain = Promise.resolve(), stored = [], thumbOf = null, base_ = null;
 const baseOf = (note, pages) => ({ note: note.rev, pages: new Map(pages.map(p => [p.id, p.rev])) });
 const wire = 'BroadcastChannel' in window ? new BroadcastChannel('monun') : null;
 if (wire) wire.onmessage = e => { refresh(e.data); emit('saved-elsewhere'); };
@@ -363,14 +379,16 @@ export function flush() {
   clearTimeout(timer);
   const note = S.note;
   if (!note || !dirty) return chain;
-  dirty = false;
+  dirty = failed = false;
   // 지우는 중이면 아직 확정되지 않은 결과 대신 지우기 전 상태를 저장한다
   const cur = S.action?.kind === 'erase' ? S.action.before : S.pages;
   return chain = chain.then(async () => {
     const prev = new Set(stored), ids = new Set(cur.map(p => p.id));
-    const changed = cur.filter(p => !prev.has(p)), removed = (note.order || []).filter(id => !ids.has(id));
-    Object.assign(note, { order: cur.map(p => p.id), updated: Date.now() });
-    const { rev, conflict } = await saveNote({ ...note }, { changed, removed, all: cur, base: base_, own: ['updated', 'thumb', 'glow', ...own] });
+    const changed = cur.filter(p => !prev.has(p)), mine = Object.fromEntries([...own].map(k => [k, note[k]]));
+    const removed = [...new Set([...(note.order || []), ...stored.map(p => p.id)])].filter(id => !ids.has(id));
+    // 내용이 바뀌었을 때만 고친 시각을 바꾼다. 목록 그림이 옛것이면 stale 로 표시해 두고 다음에 다시 만든다
+    Object.assign(note, { order: cur.map(p => p.id), stale: cur[0] !== thumbOf, ...((changed.length || removed.length || own.size) && { updated: Date.now() }) });
+    const { rev, conflict } = await saveNote({ ...note }, { changed, removed, all: cur, base: base_, own: ['updated', 'thumb', 'glow', 'stale', ...own] });
     wire?.postMessage(note.id);
     if (S.note !== note) return;
     if (conflict) {
@@ -378,14 +396,16 @@ export function flush() {
       if (S.pages === cur && !S.action) await reload(); else setTimeout(refresh, 400);
       return;
     }
-    stored = cur; note.rev = base_.note = rev;
+    complained = false; stored = cur; note.rev = base_.note = rev;
     for (const c of changed) base_.pages.set(c.id, rev);
+    for (const k in mine) if (note[k] === mine[k]) own.delete(k); // 저장한 뒤에는 다른 창에서 바꾼 값을 덮지 않는다
     if (!dirty) emit('save', '저장됨');
   }).catch(e => {
     console.error(e);
-    if (S.note === note) dirty = true;
+    if (S.note === note) { dirty = failed = true; clearTimeout(timer); timer = setTimeout(flush, 5000); } // 잠시 뒤 다시 시도한다
     emit('save', '저장 실패');
-    emit('toast', e?.name === 'QuotaExceededError' ? '기기 저장 공간이 부족해 저장하지 못했습니다. 백업을 내보내세요.' : '저장하지 못했습니다. 백업을 내보내세요.');
+    if (!complained) emit('toast', e?.name === 'QuotaExceededError' ? '기기 저장 공간이 부족해 저장하지 못했습니다. 백업을 내보내세요.' : '저장하지 못했습니다. 백업을 내보내세요.');
+    complained = true;
   });
 }
 /** 저장소의 최신 내용으로 바꾼다. 보고 있던 위치는 그대로 둔다. */
@@ -419,17 +439,32 @@ export async function makeThumb(page) {
 }
 export function openNote(note, pages) {
   Object.assign(S, { note, pages, undo: [], redo: [], sel: null, action: null, cursor: null, ruler: null });
-  own = new Set(); stored = pages; thumbOf = pages[0]; dirty = false; base_ = baseOf(note, pages);
+  own = new Set(); stored = pages; thumbOf = note.stale ? null : pages[0]; dirty = failed = false; base_ = baseOf(note, pages);
   const r = live.getBoundingClientRect(); W = r.width; H = r.height;
   setCam(0, S.inset.t, fitZoom());
 }
+async function freshThumb() {
+  const note = S.note, page = S.pages[0];
+  if (!note || page === thumbOf) return;
+  try {
+    const t = await makeThumb(page);
+    if (S.note !== note) return;
+    Object.assign(note, t); thumbOf = page; dirty = true;
+  } catch (e) { console.error(e); }
+}
+export const unsaved = () => dirty;
+/** 앱이 뒤로 갈 때: 내용을 먼저 저장하고, 시간이 남으면 목록 그림도 새로 만든다 */
+export async function park() { await flush(); if (S.note && !S.action) { await freshThumb(); await flush(); } }
 /** 저장이 끝난 것을 확인하고 닫는다. 저장하지 못했으면 false 를 돌려주고 열어 둔다. */
 export async function closeNote() {
-  if (S.pages[0] !== thumbOf) {
-    try { Object.assign(S.note, await makeThumb(S.pages[0])); dirty = true; } catch (e) { console.error(e); }
+  if (!S.note) return true;
+  // 그림을 만들거나 저장하는 사이에 더 쓴 것까지 저장하고 닫는다
+  for (let i = 0; i < 4 && (i === 0 || dirty) && !(i && failed); i++) { await freshThumb(); await flush(); }
+  if (dirty) {
+    if (failed) emit('toast', '저장하지 못해 닫지 않았습니다. 백업을 내보내세요.');
+    return false;
   }
-  await flush();
-  if (dirty) return false;
+  clearTimeout(timer);
   S.note = null; S.pages = []; S.undo = []; S.redo = []; S.sel = null; S.action = null;
   return true;
 }
