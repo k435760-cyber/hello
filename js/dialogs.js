@@ -33,6 +33,11 @@ export const renameBox = title => modal('이름 바꾸기', close => {
   return [i, foot(btn('취소', () => close()), btn('확인', done, 'primary'))];
 });
 
+export const historyBox = items => modal('이전 내용', close => [
+  items.length ? h('div', { className: 'olds' }, items.map(({ o, canvas, label }) => h('button', { type: 'button', 'aria-label': `${label} 내용 되살리기`, onclick: () => close(o) }, canvas, label)))
+    : h('p', {}, '보관된 내용 없음'),
+  foot(btn('닫기', () => close()))]);
+
 /* ---------- 수식 ---------- */
 let mj;
 const loadMathJax = () => mj ??= new Promise((ok, no) => {

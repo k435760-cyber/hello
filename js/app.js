@@ -1,7 +1,7 @@
 import { S, on, emit, openNote, closeNote, flush, renameNote, setTool, undo, redo, commit, addPage, goPage, currentPage, topOf, view, pageIndex,
   selBox, select, mapSel, addObjs, paste, transform, viewCenter, newPage, makeThumb } from './editor.js';
-import { listNotes, loadPages, saveNote, deleteNote, uid, cfg, setCfg } from './store.js';
-import { h, icon, confirmBox, renameBox, formulaBox, graphBox, exportBox, settingsBox } from './dialogs.js';
+import { listNotes, getNote, loadPages, listOld, retitle, saveNote, deleteNote, uid, cfg, setCfg } from './store.js';
+import { h, icon, confirmBox, renameBox, historyBox, formulaBox, graphBox, exportBox, settingsBox } from './dialogs.js';
 import { initInput } from './input.js';
 import { radial, INKS } from './radial.js';
 import { drawPage, ready, PW, PH, PAPERS } from './render.js';
@@ -16,6 +16,13 @@ function toast(msg, label, fn) {
   toastT = setTimeout(() => { $('toast').hidden = true; }, label ? 8000 : msg.length > 14 ? 4000 : 1100);
 }
 on('toast', toast);
+on('added', () => {
+  const { id } = S.pages.at(-1);
+  toast('페이지 추가됨', '되돌리기', () => {
+    const p = S.pages.find(q => q.id === id);
+    if (p && !p.objs.length && S.pages.length > 1) { commit(S.pages.filter(q => q !== p)); goPage(S.pages.length - 1); }
+  });
+});
 const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e.message || '오류가 발생했습니다'); } };
 
 /* ================= 노트 목록 ================= */
@@ -31,22 +38,24 @@ function renderHome() {
   $('grid').replaceChildren(...list.map(n => h('div', { className: 'note' },
     h('button', { className: 'open', 'aria-label': n.title, onclick: () => open(n) }, h('img', { className: 'sheet', alt: '', src: n.thumb || 'data:,' })),
     h('div', { className: 'cap' }, h('div', {}, h('b', {}, n.title), h('small', {}, `${day(n.updated)}  ${n.order.length}쪽`)),
-      h('button', { className: 'ico', 'aria-label': `${n.title} 메뉴`, onclick: e => menu(e.currentTarget, [['이름 바꾸기', () => rename(n)], ['삭제', () => remove(n)]]) }, icon('more'))))));
+      h('button', { className: 'ico', 'aria-label': `${n.title} 메뉴`, onclick: e => menu(e.currentTarget, [['이름 바꾸기', () => rename(n)], ['이전 내용', () => history(n)], ['삭제', () => remove(n)]]) }, icon('more'))))));
   $('homeMsg').textContent = list.length ? '' : q ? '검색 결과 없음' : '노트 없음';
 }
 $('search').oninput = renderHome;
 const rename = guard(async n => {
   const t = await renameBox(n.title);
-  if (t) { await saveNote({ ...n, title: t }); await showHome(); }
+  if (t) { await retitle(n.id, t); await showHome(); }
 });
 const create = $('newNote').onclick = guard(async () => {
   const page = newPage(), d = new Date();
   const note = { id: uid(), title: `${d.getMonth() + 1}월 ${d.getDate()}일`, order: [page.id], updated: +d, thumb: await makeThumb(page) };
-  await saveNote(note, [page]);
+  await saveNote(note, { changed: [page] });
   navigator.storage?.persist?.().catch(() => {}); // 브라우저가 임의로 비우지 않게 요청
   await open(note);
 });
-const open = guard(async n => {
+const open = guard(async listed => {
+  const n = await getNote(listed.id); // 목록이 오래됐을 수 있으니 최신 정보로 연다
+  if (!n) { await showHome(); throw new Error('삭제된 노트입니다'); }
   const pages = await loadPages(n);
   if (!pages.length) throw new Error('노트 내용을 찾을 수 없습니다');
   $('home').hidden = true; $('editor').hidden = false; $('pages').hidden = true;
@@ -57,7 +66,7 @@ const remove = guard(async n => {
   if (!await confirmBox('노트 삭제', `'${n.title}' ${n.order.length}쪽. 되돌릴 수 없습니다.`, '삭제')) return;
   await deleteNote(n); await showHome();
 });
-$('back').onclick = guard(async () => { radial.close(); closePop(); await closeNote(); await showHome(); });
+$('back').onclick = guard(async () => { radial.close(); closePop(); if (await closeNote()) await showHome(); });
 $('title').onchange = () => { $('title').value = $('title').value.trim() || '제목 없음'; renameNote($('title').value); };
 $('title').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 
@@ -76,6 +85,22 @@ const closePop = () => { popEl.hidden = true; popFor = null; };
 document.addEventListener('pointerdown', e => { if (popFor && !popEl.contains(e.target) && !popFor.contains(e.target)) closePop(); }, true);
 const toggle = (anchor, build) => popFor === anchor ? closePop() : build();
 const menu = (anchor, items) => toggle(anchor, () => pop(anchor, items.map(([t, fn, ic]) => h('button', { className: 'txt wide', onclick: () => { closePop(); fn(); } }, ic && icon(ic), t))));
+
+/* ================= 이전 내용 복구 ================= */
+const history = guard(async n => {
+  if (S.note) await flush();
+  const old = await listOld(n.id), at = t => new Date(t).toLocaleString('ko', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const pick = await historyBox(old.map(o => ({ o, canvas: thumb(o), label: at(o.at) })));
+  if (!pick) return;
+  const page = { id: uid(), paper: pick.paper, objs: pick.objs };
+  if (S.note) { commit([...S.pages, page]); goPage(S.pages.length - 1); }
+  else {
+    const meta = await getNote(n.id), pages = await loadPages(meta);
+    await saveNote({ ...meta, order: [...pages.map(p => p.id), page.id], updated: Date.now() }, { changed: [page], base: { note: meta.rev, pages: new Map() } });
+    await showHome();
+  }
+  toast('마지막 쪽에 넣었습니다');
+});
 
 /* ================= 도구 막대 ================= */
 const MORE = { color: [...INKS, '#e07b00', '#00838f', '#c2185b', '#6d4c41', '#777777', '#000000'], hlColor: ['#ffd84d', '#8fe38f', '#ff9fc0', '#8fd0ff', '#ffb163'] };
@@ -104,7 +129,7 @@ for (const b of $('tools').children) b.onclick = () => {
 };
 $('now').onclick = () => toggle($('now'), () => { if (S.tool !== S.prevDraw) setTool(S.prevDraw); showPanel($('now'), S.prevDraw); });
 $('add').onclick = () => menu($('add'), [['수식', () => emit('cmd', 'formula'), 'formula'], ['함수 그래프', () => emit('cmd', 'graph'), 'graph'], ['사진', () => emit('cmd', 'image'), 'image'], ...(S.clip ? [['붙여넣기', paste, 'copy']] : [])]);
-$('more').onclick = () => menu($('more'), [['내보내기', share], ['설정', settings]]);
+$('more').onclick = () => menu($('more'), [['내보내기', share], ['이전 내용', () => history(S.note)], ['설정', settings]]);
 function options() {
   const hl = S.prevDraw === 'hl', key = hl ? 'hlColor' : 'color';
   for (const b of $('tools').children) press(b, b.dataset.tool === S.tool);
@@ -233,9 +258,9 @@ $('pickBackup').onchange = guard(async e => {
   const list = parseBackup(await f.text());
   for (const n of list) {
     const pages = n.pages.map(p => ({ id: uid(), paper: p.paper in PAPERS ? p.paper : 'blank', objs: p.objs }));
-    await saveNote({ id: uid(), title: n.title, order: pages.map(p => p.id), updated: Date.now(), thumb: await makeThumb(pages[0]) }, pages);
+    await saveNote({ id: uid(), title: n.title, order: pages.map(p => p.id), updated: Date.now(), thumb: await makeThumb(pages[0]) }, { changed: pages });
   }
-  if (S.note) await closeNote();
+  if (S.note && !await closeNote()) return;
   await showHome();
   toast(`노트 ${list.length}개 불러옴`);
 });
@@ -243,7 +268,9 @@ const settings = () => settingsBox({ onExport: exportAll, onImport: () => $('pic
 $('homeGear').onclick = settings;
 
 /* ================= 시작 ================= */
-addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+addEventListener('visibilitychange', () => { if (document.hidden) flush(); else homeAgain(); });
+const homeAgain = () => { if (!$('home').hidden && !document.querySelector('dialog[open]')) showHome().catch(console.error); };
+on('saved-elsewhere', homeAgain);
 addEventListener('pagehide', () => flush());
 initInput(); options();
 showHome().catch(e => { console.error(e); $('homeMsg').textContent = '저장소를 열 수 없습니다. 시크릿 창이라면 일반 창에서 여세요.'; });

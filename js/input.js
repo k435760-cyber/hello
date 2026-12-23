@@ -47,7 +47,10 @@ const eraserR = () => cfg.eraserSize / S.cam.z;
 function start(e, override) {
   const [x, y] = pos(e), [wx, wy] = toWorld(x, y);
   const tool = override || S.tool, i = pageAt(wx, wy);
-  if (i < 0) { if (inAddStrip(wx, wy)) addPage(); return; }
+  if (i < 0) {
+    if (inAddStrip(wx, wy)) S.action = { kind: 'add', x0: x, y0: y, x, y, t0: now(), far: 0 };
+    return;
+  }
   const py = wy - topOf(i), id = S.pages[i].id;
   const common = { page: i, id, x0: x, y0: y, x, y, t0: now(), type: e.pointerType, before: S.pages, tool, far: 0 };
   if (tool === 'pen' || tool === 'hl') {
@@ -79,6 +82,7 @@ function move(e) {
   if (!a || (a.raw && e.type === 'pointermove')) return; // 이미 pointerrawupdate 로 그렸다
   const [x, y] = pos(e);
   a.x = x; a.y = y; a.far = Math.max(a.far, dist(x, y, a.x0, a.y0));
+  if (a.kind === 'add') return;
   if (dist(x, y, a.hx, a.hy) > 4) armHold();
   let evs = e.getCoalescedEvents?.() ?? [];
   if (!evs.length) evs = [e];
@@ -135,6 +139,7 @@ function finish(e) {
   clearTimeout(hold);
   if (!a) return;
   S.action = null;
+  if (a.kind === 'add') { if (a.far < 8 && now() - a.t0 < 500 && e?.type === 'pointerup') { addPage(); emit('added'); } return; }
   if (a.kind === 'ink') { endInk(a, e); inkEnd(); }
   else if (a.kind === 'erase') {
     const after = S.pages;
@@ -356,10 +361,13 @@ function touchUp(e) {
   const q = g, [x, y] = pos(e);
   g = null; S.moving = false; redraw();
   if (e.type === 'pointercancel') return;
+  // 펜을 쓰는 중이거나 막 뗀 뒤의 짧은 접촉은 손바닥이다. 실행 취소나 페이지 추가로 받지 않는다
+  const writing = now() - Math.max(pen.upAt, pen.hoverAt) < 600;
   if (!q.moved && now() - q.t0 < 400) {
+    if (writing) return;
     if (q.max === 1) {
       const w = toWorld(x, y);
-      if (inAddStrip(...w)) addPage();
+      if (inAddStrip(...w)) { addPage(); emit('added'); }
       else if (tapAt && now() - tapAt.t < 320 && dist(x, y, tapAt.x, tapAt.y) < 30) {
         tapAt = null;
         zoomAt(x, y, Math.abs(S.cam.z - fitZoom()) < .02 ? fitZoom() * 2 : fitZoom());

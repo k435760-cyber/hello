@@ -191,7 +191,10 @@ export function drawPage(ctx, page, view, skip) {
   for (const o of page.objs) {
     if (skip?.has(o)) continue;
     if (view) { const b = bbox(o); if (b[2] < view[0] || b[0] > view[2] || b[3] < view[1] || b[1] > view[3]) continue; }
-    drawObj(ctx, o);
+    // 하나가 잘못돼도 나머지 내용은 그린다
+    ctx.save();
+    try { drawObj(ctx, o); } catch (e) { console.error(e); if (o.t === 's' || o.t === 'g') ctx.restore(); }
+    ctx.restore();
   }
   ctx.restore();
 }

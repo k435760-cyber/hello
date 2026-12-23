@@ -1,6 +1,6 @@
 // 편집 상태, 화면 렌더링, 실행 취소, 자동 저장
 import { PW, PH, GAP, drawPage, drawObj, drawStroke, unionBox, solid, piece, looseEnd, pageCanvas, setOnImage } from './render.js';
-import { saveNote, uid, cfg } from './store.js';
+import { saveNote, getNote, loadPages, uid, cfg } from './store.js';
 
 export const ADD_H = 96; // 마지막 장 아래 "페이지 추가" 영역 높이
 export const bus = new EventTarget();
@@ -32,7 +32,8 @@ export function pageAt(wx, wy) {
   return S.pages[i] && wx >= 0 && wx <= PW && wy - topOf(i) <= PH ? i : -1;
 }
 export const currentPage = () => Math.max(0, Math.min(S.pages.length - 1, Math.floor(toWorld(0, H * .45)[1] / (PH + GAP))));
-export const inAddStrip = (wx, wy) => wx >= 0 && wx <= PW && wy >= topOf(S.pages.length) - GAP / 2 && wy <= topOf(S.pages.length) + ADD_H;
+const ADD_W = 260; // 손바닥에 스치지 않도록 가운데 버튼만 반응한다
+export const inAddStrip = (wx, wy) => Math.abs(wx - PW / 2) <= ADD_W / 2 && wy >= topOf(S.pages.length) && wy <= topOf(S.pages.length) + ADD_H - 12;
 
 export function setCam(x, y, z = S.cam.z) {
   const M = 12, total = topOf(S.pages.length) + ADD_H;
@@ -91,7 +92,7 @@ function drawBase() {
   if (t < y1) {
     pageTf(bc, S.pages.length);
     bc.strokeStyle = bc.fillStyle = '#7d7d7a'; bc.lineWidth = 1.5; bc.setLineDash([7, 6]);
-    bc.strokeRect(1, 1, PW - 2, ADD_H - 14); bc.setLineDash([]);
+    bc.strokeRect((PW - ADD_W) / 2, 1, ADD_W, ADD_H - 14); bc.setLineDash([]);
     bc.font = '18px system-ui, sans-serif'; bc.textAlign = 'center'; bc.textBaseline = 'middle';
     bc.fillText('+ 페이지', PW / 2, (ADD_H - 14) / 2);
   }
@@ -277,40 +278,85 @@ export function addPage(at = S.pages.length) {
 }
 
 /* ---------- 저장 ---------- */
-let dirty = false, timer = 0, chain = Promise.resolve(), stored = [], thumbOf = null;
+let dirty = false, timer = 0, chain = Promise.resolve(), stored = [], thumbOf = null, base_ = null;
+const baseOf = (note, pages) => ({ note: note.rev, pages: new Map(pages.map(p => [p.id, p.rev])) });
+const wire = 'BroadcastChannel' in window ? new BroadcastChannel('monun') : null;
+if (wire) wire.onmessage = e => { refresh(e.data); emit('saved-elsewhere'); };
+
 export function renameNote(title) { S.note.title = title; touch(false); }
 export function flush() {
   clearTimeout(timer);
   const note = S.note;
   if (!note || !dirty) return chain;
   dirty = false;
-  const cur = S.pages, prev = new Set(stored), ids = new Set(cur.map(p => p.id));
-  const changed = cur.filter(p => !prev.has(p)), removed = (note.order || []).filter(id => !ids.has(id));
-  stored = cur;
-  Object.assign(note, { order: cur.map(p => p.id), updated: Date.now() });
-  const meta = { ...note };
-  return chain = chain.then(() => saveNote(meta, changed, removed)).then(
-    () => { if (!dirty) emit('save', '저장됨'); },
-    e => {
-      console.error(e);
-      if (S.note === note) { stored = []; dirty = true; }
-      emit('save', '저장 실패');
-      emit('toast', e?.name === 'QuotaExceededError' ? '기기 저장 공간이 부족해 저장하지 못했습니다. 백업을 내보내세요.' : '저장하지 못했습니다. 백업을 내보내세요.');
-    });
+  // 지우는 중이면 아직 확정되지 않은 결과 대신 지우기 전 상태를 저장한다
+  const cur = S.action?.kind === 'erase' ? S.action.before : S.pages;
+  return chain = chain.then(async () => {
+    const prev = new Set(stored), ids = new Set(cur.map(p => p.id));
+    const changed = cur.filter(p => !prev.has(p)), removed = (note.order || []).filter(id => !ids.has(id));
+    Object.assign(note, { order: cur.map(p => p.id), updated: Date.now() });
+    const { rev, conflict } = await saveNote({ ...note }, { changed, removed, all: cur, base: base_ });
+    wire?.postMessage(note.id);
+    if (S.note !== note) return;
+    if (conflict) {
+      emit('toast', '다른 창에서 고친 내용과 합쳤습니다');
+      if (S.pages === cur && !S.action) await reload(); else setTimeout(refresh, 400);
+      return;
+    }
+    stored = cur; note.rev = base_.note = rev;
+    for (const c of changed) base_.pages.set(c.id, rev);
+    if (!dirty) emit('save', '저장됨');
+  }).catch(e => {
+    console.error(e);
+    if (S.note === note) dirty = true;
+    emit('save', '저장 실패');
+    emit('toast', e?.name === 'QuotaExceededError' ? '기기 저장 공간이 부족해 저장하지 못했습니다. 백업을 내보내세요.' : '저장하지 못했습니다. 백업을 내보내세요.');
+  });
+}
+/** 저장소의 최신 내용으로 바꾼다. 보고 있던 위치는 그대로 둔다. */
+async function reload() {
+  const note = S.note, before = S.pages, meta = await getNote(note.id);
+  if (!meta) return;
+  const pages = await loadPages(meta);
+  if (S.note !== note || S.pages !== before || S.action || !pages.length) return;
+  for (const k of Object.keys(note)) delete note[k];
+  Object.assign(note, meta);
+  S.pages = stored = pages; S.undo = []; S.redo = []; base_ = baseOf(meta, pages);
+  select(null, []); setCam(S.cam.x, S.cam.y); emit('change'); emit('save', '저장됨');
+}
+/** 다른 창이 같은 노트를 저장했으면 따라간다 */
+export async function refresh(id = S.note?.id) {
+  const note = S.note;
+  if (!note || note.id !== id) return;
+  try {
+    await (dirty ? flush() : chain);
+    const meta = await getNote(id);
+    if (S.note !== note || !meta || meta.rev === base_.note) return;
+    if (S.action || dirty) setTimeout(() => refresh(id), 400); else await reload();
+  } catch (e) { console.error(e); }
 }
 export async function makeThumb(page) {
   return (await pageCanvas(page, .4)).toDataURL('image/jpeg', .8);
 }
 export function openNote(note, pages) {
   Object.assign(S, { note, pages, undo: [], redo: [], sel: null, action: null, cursor: null });
-  stored = pages; thumbOf = pages[0]; dirty = false;
+  stored = pages; thumbOf = pages[0]; dirty = false; base_ = baseOf(note, pages);
   const r = live.getBoundingClientRect(); W = r.width; H = r.height;
   setCam(0, 12, fitZoom());
 }
+/** 저장이 끝난 것을 확인하고 닫는다. 저장하지 못했으면 false 를 돌려주고 열어 둔다. */
 export async function closeNote() {
   if (S.pages[0] !== thumbOf) {
     try { S.note.thumb = await makeThumb(S.pages[0]); dirty = true; } catch (e) { console.error(e); }
   }
   await flush();
+  if (dirty) return false;
   S.note = null; S.pages = []; S.undo = []; S.redo = []; S.sel = null; S.action = null;
+  return true;
 }
+
+/* 앱을 내렸다 올리거나 그래픽 메모리가 회수되면 캔버스가 비워진다. 돌아오면 다시 그린다. */
+for (const c of [base, live]) c.addEventListener('contextrestored', redraw);
+const back = () => { if (!document.hidden && S.note) { redraw(); refresh(); } };
+document.addEventListener('visibilitychange', back);
+addEventListener('pageshow', back); addEventListener('focus', back);
