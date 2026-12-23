@@ -9,8 +9,8 @@ let open = false, cx = 0, cy = 0, items = [], hot = -1, slid = false;
 export const radial = {
   isOpen: () => open,
   open(x, y) {
-    const { W, H } = view(), m = 124;
-    cx = Math.max(m, Math.min(W - m, x)); cy = Math.max(m, Math.min(H - m, y));
+    const { W, H } = view(), m = 124, { t, b } = S.inset;
+    cx = Math.max(m, Math.min(W - m, x)); cy = Math.max(t + m, Math.min(H - b - m, y));
     const icon = (id, label, act) => ({ html: `<svg><use href="#i-${id}"/></svg>`, label, act, cls: 'ico', r: 88 });
     const outer = [
       icon('pen', '펜', () => setTool('pen')), icon('hl', '형광펜', () => setTool('hl')), icon('redo', '다시 실행', () => run('redo')),

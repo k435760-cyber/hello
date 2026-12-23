@@ -50,6 +50,7 @@ const validObj = o => o && (
   o.t === 's' ? str(o.c) && Array.isArray(o.p) && o.p.length >= 3 && o.p.length % 3 === 0 && o.p.every(num)
     : [o.x, o.y, o.w, o.h].every(num) && (
       o.t === 'f' ? str(o.svg) && str(o.tex) && str(o.c)
+        : o.t === 'x' ? Array.isArray(o.ln) && o.ln.every(str) && num(o.sz) && str(o.c) && str(o.s)
         : o.t === 'g' ? Array.isArray(o.v) && o.v.length === 4 && o.v.every(num) && o.v[0] < o.v[1] && o.v[2] < o.v[3] && Array.isArray(o.fs) && o.fs.every(f => str(f?.e) && str(f?.c))
           : o.t === 'i' && str(o.src) && o.src.startsWith('data:image/')));
 /** 백업 파일 검사. 잘못된 파일이 저장소에 들어가지 않게 전부 확인한 뒤 돌려준다. */

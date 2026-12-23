@@ -21,8 +21,9 @@ async function tx(fn) {
 }
 const store = async n => (await open()).transaction(n).objectStore(n);
 
+const FOLDERS = '~folders'; // 폴더 목록은 notes 저장소의 특별한 레코드 하나에 둔다
 export const uid = () => crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
-export const listNotes = async () => (await req((await store('notes')).getAll())).sort((a, b) => b.updated - a.updated);
+export const listNotes = async () => (await req((await store('notes')).getAll())).filter(n => n.id !== FOLDERS).sort((a, b) => b.updated - a.updated);
 
 export const getNote = async id => req((await store('notes')).get(id));
 
@@ -51,7 +52,7 @@ export const listOld = async noteId => (await req((await store('pages')).index('
  * 바뀐 쪽만 쓴다. base 는 이 창이 마지막으로 본 판(rev).
  * 그 사이 다른 창이 저장했으면 덮어쓰지 않는다: 양쪽이 같은 쪽을 고쳤을 때 이 창의 것은 사본으로 남긴다.
  */
-export const saveNote = (note, { changed = [], removed = [], all = changed, base = { pages: new Map() } } = {}) => tx(async (n, p) => {
+export const saveNote = (note, { changed = [], removed = [], all = changed, own, base = { pages: new Map() } } = {}) => tx(async (n, p) => {
   const cur = await req(n.get(note.id)), rev = uid(), conflict = !!cur && cur.rev !== base.note;
   const put = (c, id = c.id) => p.put({ ...c, id, note: note.id, rev });
   let order = conflict ? [...cur.order] : note.order;
@@ -71,10 +72,21 @@ export const saveNote = (note, { changed = [], removed = [], all = changed, base
       p.delete(id); order = order.filter(o => o !== id);
     }
   }
-  n.put({ ...note, order, rev });
+  // own: 편집기가 바꾼 항목만 쓴다. 폴더·즐겨찾기처럼 목록에서 바꾼 값은 건드리지 않는다
+  const meta = cur && own ? { ...cur, ...Object.fromEntries(own.map(k => [k, note[k]])) } : note;
+  n.put({ ...meta, order, rev });
   return { rev, conflict };
 });
-export const retitle = (id, title) => tx(async n => { const cur = await req(n.get(id)); if (cur) n.put({ ...cur, title }); });
+export const patchNotes = (ids, patch) => tx(async n => {
+  for (const id of ids) { const cur = await req(n.get(id)); if (cur) n.put({ ...cur, ...patch }); }
+});
+export const listFolders = async () => (await req((await store('notes')).get(FOLDERS)))?.list ?? [];
+/** fn(지금 목록) → 새 목록. 폴더가 없어져도 안에 있던 노트는 남는다. */
+export const editFolders = fn => tx(async n => {
+  const list = fn((await req(n.get(FOLDERS)))?.list ?? []), ids = new Set(list.map(f => f.id));
+  n.put({ id: FOLDERS, list });
+  for (const note of await req(n.getAll())) if (note.folder && !ids.has(note.folder)) n.put({ ...note, folder: null });
+});
 export const deleteNote = note => tx(async (n, p) => {
   n.delete(note.id);
   for (const key of [note.id, OLD + note.id]) for (const id of await req(p.index('note').getAllKeys(key))) p.delete(id);
@@ -84,7 +96,8 @@ const DEFAULTS = {
   finger: 'auto', penSeen: false, palm: 60, pressure: 1,
   sideButton: 'eraser', buttonClick: 'toggleEraser', doubleTap: 'none',
   longPress: true, holdShape: true, fastInk: false, scratch: true, fingerTaps: true,
-  penKind: 'ball', color: '#1a1a1a', hlColor: '#ffd84d', size: 2.4, hlSize: 16, eraserSize: 14, eraserMode: 'stroke', paper: 'grid',
+  penKind: 'ball', color: '#1a1a1a', hlColor: '#ffd84d', size: 2.4, hlSize: 16, eraserSize: 14, eraserMode: 'stroke', eraseOnly: 'all', paper: 'grid',
+  dash: 'solid', hlLine: 'free', tapeColor: '#ffd9a0', tapeSize: 26, favs: [], barPos: 'auto', sort: 'updated', layout: 'grid',
 };
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem('monun') || '{}'); } catch { /* 손상된 설정은 기본값으로 */ }

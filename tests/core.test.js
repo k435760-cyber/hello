@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compile } from '../js/expr.js';
-import { recognize, cutStroke, isScratch, vertsToPoints } from '../js/geom.js';
+import { recognize, cutStroke, isScratch, vertsToPoints, slant, rotate, dashRuns, strokeLength } from '../js/geom.js';
 import { parseBackup } from '../js/export.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -50,4 +50,17 @@ test('손상된 백업 거부', () => {
   assert.throws(() => parseBackup('{}'));
   assert.throws(() => parseBackup('nope'));
   assert.throws(() => parseBackup(JSON.stringify({ app: 'monun', notes: [{ title: 'a', pages: [{ paper: 'grid', objs: [{ t: 's', c: 'x', p: [1, null, 2] }] }] }] })));
+});
+test('반듯하게: 기운 줄을 수평으로', () => {
+  const line = Array.from({ length: 8 }, (_, i) => vertsToPoints([[i * 30, i * 6], [i * 30 + 12, i * 6 + 14]], 1));
+  const a = slant(line), after = line.map(p => rotate(p, -a, 100, 20));
+  assert.ok(a > .12 && a < .3);
+  assert.ok(Math.abs(slant(after)) < 1e-6);
+});
+test('파선은 나눠 그려도 한 번에 그린 것과 같다', () => {
+  const s = vertsToPoints([[0, 0], [100, 0]], 1), whole = dashRuns(s, 'dash', 2);
+  const len = r => r.reduce((t, q) => t + strokeLength(q), 0);
+  const cut = 13 * 3, a = dashRuns(s.slice(0, cut), 'dash', 2), b = dashRuns(s.slice(cut - 3), 'dash', 2, a.phase);
+  assert.ok(Math.abs(len(whole.runs) - len(a.runs) - len(b.runs)) < 1e-6);
+  assert.ok(len(whole.runs) > 45 && len(whole.runs) < 70);
 });

@@ -185,3 +185,44 @@ export function recognize(p) {
 
 /** 꼭짓점 목록 → 일정한 굵기의 획 점 배열 */
 export const vertsToPoints = (verts, r) => densify(verts.flatMap(([x, y]) => [x, y, r]), 4);
+
+/** 필기 줄의 기울기(라디안). 가로로 긴 글씨 묶음의 주성분 방향을 쓴다. */
+export function slant(strokes) {
+  let n = 0, mx = 0, my = 0;
+  for (const p of strokes) for (let i = 0; i < p.length; i += 3) { mx += p[i]; my += p[i + 1]; n++; }
+  mx /= n; my /= n;
+  let xx = 0, yy = 0, xy = 0;
+  for (const p of strokes) for (let i = 0; i < p.length; i += 3) { const x = p[i] - mx, y = p[i + 1] - my; xx += x * x; yy += y * y; xy += x * y; }
+  const a = Math.atan2(2 * xy, xx - yy) / 2;
+  return Math.abs(a) < .7 ? a : 0;
+}
+export function rotate(p, a, cx, cy) {
+  const c = Math.cos(a), s = Math.sin(a), out = p.slice();
+  for (let i = 0; i < p.length; i += 3) {
+    const x = p[i] - cx, y = p[i + 1] - cy;
+    out[i] = cx + x * c - y * s; out[i + 1] = cy + x * s + y * c;
+  }
+  return out;
+}
+
+const GAPS = { dash: [4.2, 3.2], dot: [.01, 2.6] }; // 굵기의 배수: [긋기, 띄우기]
+/** 표본점 배열을 파선·점선 토막으로 나눈다. phase 를 이어받으면 나눠 그려도 간격이 이어진다. */
+export function dashRuns(s, style, unit, phase = 0) {
+  const [on, off] = GAPS[style].map(v => v * Math.max(unit, 1)), cycle = on + off, runs = [];
+  let run = phase < on ? s.slice(0, 3) : null, at = phase;
+  for (let i = 3; i < s.length; i += 3) {
+    let a = s.slice(i - 3, i);
+    const b = s.slice(i, i + 3);
+    let left = dist(a[0], a[1], b[0], b[1]);
+    while (left > 1e-6) {
+      const step = Math.min(left, (at < on ? on : cycle) - at), k = step / left;
+      a = [0, 1, 2].map(j => a[j] + (b[j] - a[j]) * k);
+      left -= step; at += step;
+      if (run) run.push(...a);
+      if (run && at >= on - 1e-9) { runs.push(run); run = null; }
+      if (at >= cycle - 1e-9) { at = 0; run = a.slice(); }
+    }
+  }
+  if (run) runs.push(run);
+  return { runs, phase: at };
+}

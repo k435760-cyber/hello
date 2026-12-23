@@ -1,4 +1,4 @@
-import { bounds, dist } from './geom.js';
+import { bounds, dist, dashRuns } from './geom.js';
 import { compile } from './expr.js';
 
 export const PW = 794, PH = 1123, GAP = 24; // A4 @96dpi
@@ -19,8 +19,7 @@ function curve(p, i, out, toEnd) {
   }
 }
 /** 굵기가 변하는 꺾은선. 원과 사다리꼴을 같은 방향으로 감아 nonzero 채우기에서 합집합이 되게 한다 */
-export function solid(s) {
-  const path = new Path2D();
+export function solid(s, path = new Path2D()) {
   for (let i = 0; i < s.length; i += 3) {
     const x = s[i], y = s[i + 1], r = s[i + 2];
     path.moveTo(x + r, y); path.arc(x, y, r, 0, Math.PI * 2);
@@ -33,18 +32,35 @@ export function solid(s) {
   }
   return path;
 }
-function buildPath(p, sharp) {
+function samples(p, sharp) {
   const n = p.length / 3;
-  if (sharp || n < 3) return solid(p);
+  if (sharp || n < 3) return p;
   const s = [];
   for (let i = 1; i < n - 1; i++) curve(p, i, s, i === n - 2);
-  return solid(s);
+  return s;
+}
+const isDashed = d => d === 'dash' || d === 'dot';
+/** 획 하나의 채우기 경로. o = { p, sharp, d: 선 종류, u: 간격 단위 } */
+export function outline(o) {
+  const s = samples(o.p, o.sharp);
+  if (!isDashed(o.d)) return solid(s);
+  const path = new Path2D();
+  for (const run of dashRuns(s, o.d, o.u).runs) solid(run, path);
+  return path;
 }
 /** 필기 중 새로 확정된 토막 [from, to) 만의 경로 */
-export function piece(p, from, to) {
+export function piece(a, from, to) {
   const s = [];
-  for (let i = from; i < to; i++) curve(p, i, s, false);
-  return solid(s);
+  for (let i = from; i < to; i++) curve(a.p, i, s, false);
+  return inkPath(a, s, true);
+}
+/** 쓰는 중인 획의 표본점 → 경로. keep 이면 파선 간격을 다음 토막으로 이어 준다 */
+export function inkPath(a, s, keep) {
+  if (!isDashed(a.d)) return solid(s);
+  const path = new Path2D(), { runs, phase } = dashRuns(s, a.d, a.size, a.phase);
+  for (const run of runs) solid(run, path);
+  if (keep) a.phase = phase;
+  return path;
 }
 /** 아직 확정되지 않은 끝부분의 시작점 */
 export const looseEnd = p => p.length < 9 ? p.slice(0, 3) : mid(p, p.length - 6, p.length - 3);
@@ -60,15 +76,64 @@ export function unionBox(objs) {
 }
 
 export function drawStroke(ctx, o) {
+  if (o.k === 'tape') return drawTape(ctx, o);
   bbox(o);
   const g = geo.get(o);
-  g.path ??= buildPath(o.p, o.sharp);
+  g.path ??= outline(o);
   ctx.save();
   ctx.fillStyle = o.c;
   if (o.k === 'hl') { ctx.globalAlpha = .45; ctx.globalCompositeOperation = 'multiply'; }
   else if (o.k === 'pencil') ctx.globalAlpha = .72;
   ctx.fill(g.path);
   ctx.restore();
+}
+
+/** 가리기 테이프. 떼면(open) 자리만 옅게 남아 아래 내용이 보인다. */
+export function drawTape(ctx, o) {
+  const p = o.p, n = p.length, r = p[2], l = dist(p[0], p[1], p[n - 3], p[n - 2]);
+  ctx.save();
+  ctx.translate(p[0], p[1]); ctx.rotate(Math.atan2(p[n - 2] - p[1], p[n - 3] - p[0]));
+  ctx.beginPath();
+  // 톱니로 뜯은 양 끝
+  const k = Math.max(3, Math.round(r / 3)), tooth = Math.min(3, l / 8);
+  ctx.moveTo(0, -r); ctx.lineTo(l, -r);
+  for (let i = 1; i <= k * 2; i++) ctx.lineTo(l + (i % 2 ? tooth : 0), -r + i * r / k);
+  for (let i = 0; i <= k * 2; i++) ctx.lineTo(i % 2 ? -tooth : 0, r - i * r / k);
+  ctx.closePath();
+  ctx.fillStyle = o.c;
+  if (o.open) { ctx.globalAlpha = .16; ctx.fill(); ctx.globalAlpha = .8; ctx.strokeStyle = o.c; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.stroke(); }
+  else {
+    ctx.fill(); ctx.clip();
+    ctx.fillStyle = 'rgba(255,255,255,.28)';
+    for (let x = -r * 2; x < l; x += 14) { ctx.beginPath(); ctx.moveTo(x, r); ctx.lineTo(x + r * 2, -r); ctx.lineTo(x + r * 2 + 6, -r); ctx.lineTo(x + 6, r); ctx.fill(); }
+  }
+  ctx.restore();
+}
+
+/* ---------- 텍스트 ---------- */
+const TEXT = 'system-ui, -apple-system, "Noto Sans KR", sans-serif', LINE = 1.45;
+let measure;
+export function layoutText(s, sz, max = 640) {
+  measure ??= document.createElement('canvas').getContext('2d');
+  measure.font = `${sz}px ${TEXT}`;
+  const ln = [];
+  for (const para of s.split('\n')) {
+    let cur = '';
+    for (const ch of para) {
+      if (cur && measure.measureText(cur + ch).width > max) {
+        const sp = cur.lastIndexOf(' ');
+        if (sp > 0 && ch !== ' ') { ln.push(cur.slice(0, sp)); cur = cur.slice(sp + 1); } else { ln.push(cur); cur = ''; }
+        if (ch === ' ') continue;
+      }
+      cur += ch;
+    }
+    ln.push(cur);
+  }
+  return { ln, w: Math.max(sz, ...ln.map(l => measure.measureText(l).width)) + 2, h: ln.length * sz * LINE };
+}
+function drawText(ctx, o) {
+  ctx.fillStyle = o.c; ctx.font = `${o.sz}px ${TEXT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  o.ln.forEach((l, i) => ctx.fillText(l, o.x, o.y + (i + .5) * o.sz * LINE));
 }
 
 /* ---------- 이미지·수식 ---------- */
@@ -80,9 +145,13 @@ const keyOf = o => o.t === 'i' ? o.src : o.c + o.svg;
 function image(o) {
   const k = keyOf(o);
   let im = imgs.get(k);
-  if (!im) {
-    if (imgs.size > 300) imgs.clear();
+  if (im) { imgs.delete(k); imgs.set(k, im); } // 최근에 쓴 것을 뒤로
+  else {
     imgs.set(k, im = new Image());
+    im.big = o.t === 'i';
+    // 사진·PDF 는 펼치면 한 장에 십수 MB 라 최근 것만 남긴다
+    let big = 0;
+    for (const [q, v] of [...imgs].reverse()) if (v.big ? ++big > 10 : imgs.size > 300) imgs.delete(q);
     im.onload = () => onImage();
     im.src = srcOf(o);
   }
@@ -149,12 +218,13 @@ export function drawGraph(ctx, o) {
 export function drawObj(ctx, o) {
   if (o.t === 's') return drawStroke(ctx, o);
   if (o.t === 'g') return drawGraph(ctx, o);
+  if (o.t === 'x') return drawText(ctx, o);
   const im = image(o);
   if (im.complete && im.naturalWidth) ctx.drawImage(im, o.x, o.y, o.w, o.h);
 }
 
 /* ---------- 종이 ---------- */
-export const PAPERS = { grid: '모눈', dots: '점', lined: '줄', axes: '좌표평면', blank: '무지' };
+export const PAPERS = { grid: '모눈', dots: '점', lined: '줄', blank: '무지', axes: '좌표평면', iso: '등각', cornell: '코넬', review: '오답 노트' };
 export function drawPaper(ctx, type) {
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PW, PH);
   const S = 20, ox = (PW % S) / 2, oy = (PH % S) / 2;
@@ -171,6 +241,25 @@ export function drawPaper(ctx, type) {
     ctx.fillStyle = '#a9bdd2';
     for (let x = ox; x <= PW; x += S) for (let y = oy; y <= PH; y += S) ctx.rect(x - .7, y - .7, 1.4, 1.4);
     ctx.fill();
+  }
+  if (type === 'iso') {
+    const h = 24 * Math.tan(Math.PI / 6) * 2; // 입체도형용 30° 격자
+    for (let x = PW / 2 % 24; x <= PW; x += 24) { ctx.moveTo(x, 0); ctx.lineTo(x, PH); }
+    const rise = PW * Math.tan(Math.PI / 6);
+    for (let y = -rise; y <= PH + rise; y += h) { ctx.moveTo(0, y); ctx.lineTo(PW, y + rise); ctx.moveTo(0, y); ctx.lineTo(PW, y - rise); }
+    ctx.stroke();
+  } else if (type === 'cornell' || type === 'review') {
+    const [top, bottom] = type === 'cornell' ? [70, PH - 200] : [330, PH - 210], left = type === 'cornell' ? 210 : 0;
+    for (let y = top + 32; y < bottom; y += 32) { ctx.moveTo(left, y); ctx.lineTo(PW, y); }
+    ctx.stroke();
+    ctx.strokeStyle = '#8fa3ba'; ctx.lineWidth = 1; ctx.beginPath();
+    for (const y of [top, bottom]) { ctx.moveTo(0, y); ctx.lineTo(PW, y); }
+    if (left) { ctx.moveTo(left, top); ctx.lineTo(left, bottom); }
+    ctx.stroke();
+    if (type === 'review') {
+      ctx.fillStyle = '#8494a8'; ctx.font = '13px ' + TEXT; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      ctx.fillText('문제', 16, 14); ctx.fillText('풀이', 16, top + 10); ctx.fillText('틀린 이유', 16, bottom + 10);
+    }
   }
   if (type === 'axes') {
     const cx = ox + S * Math.round((PW / 2 - ox) / S), cy = oy + S * Math.round((PH / 2 - oy) / S);

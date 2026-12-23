@@ -2,11 +2,11 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <title>모눈</title>
 <meta name="description" content="수학 필기 노트">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1c1c1c" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f4f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="모눈">
@@ -18,84 +18,104 @@
 <body>
 <svg hidden>
   <defs>
-    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
-    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-4"/></symbol>
-    <symbol id="i-redo" viewBox="0 0 24 24"><path d="M16 5l4 4-4 4M20 9H10a5.5 5.5 0 000 11h4"/></symbol>
-    <symbol id="i-pages" viewBox="0 0 24 24"><rect x="4" y="3" width="12" height="15" rx="1.5"/><path d="M8 21h10.5a1.5 1.5 0 001.5-1.5V7"/></symbol>
-    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3M8 6.5L12 3l4 3.5M7 11H5v10h14V11h-2"/></symbol>
-    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></symbol>
-    <symbol id="i-formula" viewBox="0 0 24 24"><path d="M17.5 6.5V4.5h-11L12 12l-5.5 7.5h11v-2"/></symbol>
-    <symbol id="i-graph" viewBox="0 0 24 24"><path d="M4 20h17M5 21V3M6 17c4 0 4-10 7.5-10S16 14 20 14"/></symbol>
-    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17.5l5-4 3 2.5 3.5-3.5 5 4.5"/></symbol>
-    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></symbol>
-    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/></symbol>
-    <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
-    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5L8 12l6.5 6.5"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/></g></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
-    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1.2-4.600L17 3.600l3.4 3.400L8.6 18.800z"/></symbol>
-    <symbol id="i-hl" viewBox="0 0 24 24"><path d="M9 13l8-9 3.5 3.5-9 8zM9 13l-2.5 3 1.5 1.5 3.5-2M3 21h12"/></symbol>
-    <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M8.5 19.500l-5-5 11-11 6 6-10 10zM8 9l7 7M12 19.500h8"/></symbol>
-    <symbol id="i-lasso" viewBox="0 0 24 24"><ellipse cx="12" cy="10" rx="9" ry="6" stroke-dasharray="3 2.4"/><path d="M8 16c.5 2-.5 4-2.5 5"/></symbol>
-    <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 5.500v.01M12 12v.01M12 18.500v.01" stroke-width="2.6"/></symbol>
-    <symbol id="t-pen" viewBox="0 0 26 46"><path class="tip" d="M13 1l3.2 9H9.800z"/><path class="b2" d="M9.8 10h6.400l2.8 9H7z"/><path class="b1" d="M7 19h12v27H7z"/><path class="b3" d="M7 24h12v2H7z"/></symbol>
-    <symbol id="t-hl" viewBox="0 0 26 46"><path class="tip" d="M9.5 6l7-4v9h-7z"/><path class="b2" d="M8.5 11h9l2.5 7H6z"/><path class="b1" d="M5 18h16v28H5z"/><path class="tip" d="M5 24h16v5H5z"/></symbol>
-    <symbol id="t-eraser" viewBox="0 0 26 46"><path class="rub" d="M5 7a4 4 0 014-4h8a4 4 0 014 4v13H5z"/><path class="b1" d="M4 18h18v28H4z"/><path class="b3" d="M4 23h18v2H4zM4 28h18v2H4z"/></symbol>
-    <symbol id="t-lasso" viewBox="0 0 26 46"><ellipse class="loop" cx="13" cy="13" rx="10.5" ry="9.5"/><path class="loop" d="M13 22.500c-2 6 3 9 0 23.5" stroke-dasharray="none"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><rect x="4.5" y="3.5" width="15" height="17" rx="3.5"/><path d="M8.5 9h7M8.5 13h4.5"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 4l2.5 5.1 5.6.8-4.05 3.95.95 5.6L12 16.8l-5 2.65.95-5.6L3.9 9.9l5.6-.8z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 8a2.5 2.5 0 012.5-2.5h3.2c.7 0 1.3.3 1.8.8l1 1.2h6A2.5 2.5 0 0120.5 10v6a2.5 2.5 0 01-2.5 2.5H6A2.5 2.5 0 013.5 16z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9 7V5.5A1.5 1.5 0 0110.5 4h3A1.5 1.5 0 0115 5.5V7M6.5 7l.8 11a2 2 0 002 1.9h5.4a2 2 0 002-1.9l.8-11"/></symbol>
+    <symbol id="i-move" viewBox="0 0 24 24"><path d="M3.5 8A2.5 2.5 0 016 5.5h3.2c.7 0 1.3.3 1.8.8l1 1.2h6a2.5 2.5 0 012.5 2.5v6a2.5 2.5 0 01-2.5 2.5H6A2.5 2.5 0 013.5 16zM9 13h6M12.8 10.5L15.3 13l-2.5 2.5"/></symbol>
+    <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M13 3.5H8A2.5 2.5 0 005.5 6v12A2.5 2.5 0 008 20.5h8a2.5 2.5 0 002.5-2.5V9zM13 3.5V7a2 2 0 002 2h3.5M12 11.5v5M9.8 14.5l2.2 2.2 2.2-2.2"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5l2 2.3 3-.4.6 3 2.7 1.4L19 12.5l1.3 2.7-2.7 1.4-.6 3-3-.4-2 2.3-2-2.3-3 .4-.6-3-2.7-1.4L5 12.5 3.7 9.8l2.7-1.4.6-3 3 .4z" transform="translate(0 -.5)"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L4 9l4 4M4 9h10.5a5 5 0 010 10H9"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="M16 5l4 4-4 4M20 9H9.5a5 5 0 000 10H15"/></symbol>
+    <symbol id="i-pages" viewBox="0 0 24 24"><rect x="4" y="4" width="6.7" height="7" rx="2"/><rect x="13.3" y="4" width="6.7" height="7" rx="2"/><rect x="4" y="13.5" width="6.7" height="7" rx="2"/><rect x="13.3" y="13.5" width="6.7" height="7" rx="2"/></symbol>
+    <symbol id="i-read" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5zM12 6.5v13"/></symbol>
+    <symbol id="i-mark" viewBox="0 0 24 24"><path d="M6.5 5.5A1.5 1.5 0 018 4h8a1.5 1.5 0 011.5 1.5V20L12 16l-5.5 4z"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path class="tip" d="M4 20l1.3-4.9 5.4-5.4 3.6 3.6-5.4 5.4z"/><path d="M4 20l1.3-4.9L15.8 4.6a1.8 1.8 0 012.5 0l1.1 1.1a1.8 1.8 0 010 2.5L8.9 18.7zM14 6.4l3.6 3.6"/></symbol>
+    <symbol id="i-hl" viewBox="0 0 24 24"><path class="tip" d="M7 14.5l3.5 3.3 3.8-3.7-3.5-3.4z"/><path class="under" d="M4 21.6h10.5"/><path d="M7 14.5l3.5 3.3 9-8.8a1.6 1.6 0 000-2.3l-1.3-1.3a1.6 1.6 0 00-2.3 0zM7 14.5l-2.5 4h4.7l1.3-1.3"/></symbol>
+    <symbol id="i-tape" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><circle cx="10.5" cy="10.5" r="2.5"/><path class="tip" d="M10.5 17.5H21v-3.8h-4.2z"/><path d="M10.5 17.5H21v-3.8h-4.3"/></symbol>
+    <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M8.7 19.5l-4.6-4.6a1.8 1.8 0 010-2.5l8-8a1.8 1.8 0 012.5 0l5 5a1.8 1.8 0 010 2.5l-7.5 7.6zM8 8.5l7.5 7.5M12 19.5h8"/></symbol>
+    <symbol id="i-lasso" viewBox="0 0 24 24"><path d="M7.5 16C5 15 3.5 13 3.5 10.7 3.5 7.3 7.3 4.5 12 4.5s8.5 2.8 8.5 6.2-3.8 6.1-8.5 6.1c-.7 0-1.3 0-2-.1" stroke-dasharray="3.2 2.9"/><circle cx="8.7" cy="17.2" r="1.9"/><path d="M8.2 19c.1 1.2-.5 2-1.5 2.5"/></symbol>
+    <symbol id="i-formula" viewBox="0 0 24 24"><path d="M17.5 7V4.5h-11L12 12l-5.5 7.5h11V17"/></symbol>
+    <symbol id="i-graph" viewBox="0 0 24 24"><path d="M4 20h17M5 21V3M6 17c4 0 4-10 7.5-10S16 14 20 14"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6.5A2.5 2.5 0 0013.5 4h-7A2.5 2.5 0 004 6.5v7A2.5 2.5 0 006.5 16H8"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5.5 12.5l4.3 4.3 8.7-9.3" stroke-width="2.4"/></symbol>
+    <symbol id="p-ball" viewBox="0 0 34 80"><path class="tip" d="M17 2l1.5 8h-3z"/><path fill="#b9bbc2" d="M15.2 9h3.6L22 24H12z"/><path fill="#e9eaee" d="M12 24h10v56H12z"/><path fill="#cfd1d7" d="M19 24h3v56h-3z"/><path class="tip" d="M12 30h10v5H12z"/></symbol>
+    <symbol id="p-nib" viewBox="0 0 34 80"><path fill="#d9b45f" d="M17 2l6 17-2.5 9h-7L11 19z"/><path d="M17 5v14" stroke="#7a5f22" stroke-width="1"/><circle cx="17" cy="20" r="1.4" fill="#7a5f22"/><path class="tip" d="M17 2l2 5.6h-4z"/><path fill="#33363d" d="M11 28h12v52H11z"/><path fill="#4b4f58" d="M13 28h3v52h-3z"/><path fill="#d9b45f" d="M11 34h12v3H11z"/></symbol>
+    <symbol id="p-pencil" viewBox="0 0 34 80"><path class="tip" d="M17 2l2.6 7.5h-5.2z"/><path fill="#ecd2a8" d="M14.4 9.5h5.2L24 24l-3.5-2-3.5 2-3.5-2-3.5 2z"/><path fill="#f0a63a" d="M10 24l3.5-2 3.5 2 3.5-2 3.5 2v56H10z"/><path fill="#d98d22" d="M20.5 22l3.5 2v56h-3.5z"/><path fill="#f7bd62" d="M10 24l3.5-2v58H10z"/></symbol>
   </defs>
 </svg>
 
 <main id="home">
-  <header>
-    <h1>모눈</h1>
-    <button class="ico" id="homeGear" aria-label="설정"><svg><use href="#i-gear"/></svg></button>
-  </header>
-  <div class="bar2">
-    <input id="search" type="search" placeholder="검색" aria-label="노트 이름 검색">
-    <button class="txt primary" id="newNote">새 노트</button>
+  <nav id="drawer" aria-label="보관함"></nav>
+  <div id="shade" hidden></div>
+  <div id="list">
+    <header id="hbar">
+      <button class="ico" id="menuBtn" aria-label="보관함 열기"><svg><use href="#i-menu"/></svg></button>
+      <span id="small" aria-hidden="true"></span>
+      <button class="ico" id="pdfBtn" aria-label="PDF 가져오기"><svg><use href="#i-pdf"/></svg></button>
+      <button class="ico" id="homeMore" aria-label="더 보기"><svg><use href="#i-more"/></svg></button>
+    </header>
+    <div id="hero"><h1></h1><p id="count"></p></div>
+    <div id="grid"></div>
   </div>
-  <div id="grid"></div>
-  <p id="homeMsg" role="status"></p>
+  <div id="dock">
+    <button class="glass" id="newNote" aria-label="새 노트"><svg><use href="#i-pen"/></svg></button>
+    <button class="glass" id="searchBtn" aria-label="검색"><svg><use href="#i-search"/></svg></button>
+  </div>
+  <form id="searchBar" class="glass" role="search" hidden>
+    <svg aria-hidden="true"><use href="#i-search"/></svg>
+    <input id="search" type="search" placeholder="검색" aria-label="노트 이름 검색" enterkeyhint="search">
+    <button type="button" class="ico" id="searchEnd" aria-label="검색 닫기"><svg><use href="#i-close"/></svg></button>
+  </form>
+  <div id="picked" class="glass" hidden></div>
 </main>
 
 <section id="editor" hidden>
-  <div id="left">
-    <button class="ico" id="back" aria-label="노트 목록"><svg><use href="#i-back"/></svg></button>
-    <input id="title" aria-label="노트 이름" autocomplete="off" maxlength="80">
-  </div>
-  <div id="mid">
-    <div id="tools" role="group" aria-label="도구">
-      <button data-tool="pen" aria-label="펜"><svg><use href="#t-pen"/></svg></button>
-      <button data-tool="hl" aria-label="형광펜"><svg><use href="#t-hl"/></svg></button>
-      <button data-tool="eraser" aria-label="지우개"><svg><use href="#t-eraser"/></svg></button>
-      <button data-tool="lasso" aria-label="올가미"><svg><use href="#t-lasso"/></svg></button>
-    </div>
-    <div id="quick" role="group" aria-label="색"></div>
-    <button class="sw" id="now" aria-label="색과 굵기"><i></i></button>
-    <button class="ico" id="undo" aria-label="실행 취소"><svg><use href="#i-undo"/></svg></button>
-    <button class="ico" id="redo" aria-label="다시 실행"><svg><use href="#i-redo"/></svg></button>
-    <button class="ico" id="add" aria-label="넣기"><svg><use href="#i-plus"/></svg></button>
-  </div>
-  <div id="right">
-    <span id="saveState" role="status"></span>
-    <button class="ico" id="pagesBtn" aria-label="페이지"><svg><use href="#i-pages"/></svg></button>
-    <button class="ico" id="more" aria-label="더 보기"><svg><use href="#i-more"/></svg></button>
-  </div>
   <div id="stage">
     <canvas id="base"></canvas>
     <canvas id="live"></canvas>
     <canvas id="ink"></canvas>
     <canvas id="tail"></canvas>
-    <div id="selbar" class="float" hidden></div>
+    <div id="selbar" hidden></div>
     <div id="radial" hidden></div>
-    <aside id="pages" hidden></aside>
   </div>
+  <div id="top">
+    <button class="glass" id="back" aria-label="노트 목록"><svg><use href="#i-back"/></svg></button>
+    <input id="title" class="glass" aria-label="노트 이름" autocomplete="off" maxlength="80">
+    <span id="saveState" role="status"></span>
+    <div class="glass" id="acts">
+      <button class="ico" id="readBtn" aria-label="읽기 모드"><svg><use href="#i-read"/></svg></button>
+      <button class="ico" id="pagesBtn" aria-label="페이지 목록"><svg><use href="#i-pages"/></svg></button>
+      <button class="ico" id="more" aria-label="더 보기"><svg><use href="#i-more"/></svg></button>
+    </div>
+  </div>
+  <div id="bar" class="glass">
+    <div id="tools" role="group" aria-label="도구">
+      <button class="ico" data-tool="pen" aria-label="펜"><svg><use href="#i-pen"/></svg></button>
+      <button class="ico" data-tool="hl" aria-label="형광펜"><svg><use href="#i-hl"/></svg></button>
+      <button class="ico" data-tool="tape" aria-label="테이프"><svg><use href="#i-tape"/></svg></button>
+      <button class="ico" data-tool="eraser" aria-label="지우개"><svg><use href="#i-eraser"/></svg></button>
+      <button class="ico" data-tool="lasso" aria-label="올가미"><svg><use href="#i-lasso"/></svg></button>
+    </div>
+    <div id="quick" role="group" aria-label="빠른 색"></div>
+    <button class="ico" id="undo" aria-label="실행 취소"><svg><use href="#i-undo"/></svg></button>
+    <button class="ico" id="redo" aria-label="다시 실행"><svg><use href="#i-redo"/></svg></button>
+    <button class="ico" id="add" aria-label="넣기"><svg><use href="#i-plus"/></svg></button>
+  </div>
+  <div id="sorter" hidden></div>
 </section>
 
 <div id="pop" hidden></div>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" hidden></div>
 <input type="file" id="pickImage" accept="image/*" hidden>
+<input type="file" id="pickPdf" accept="application/pdf,.pdf" hidden>
 <input type="file" id="pickBackup" accept=".json,application/json" hidden>
 <script type="module" src="js/app.js"></script>
 </body>

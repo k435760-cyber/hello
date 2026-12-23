@@ -1,5 +1,6 @@
 // 편집 상태, 화면 렌더링, 실행 취소, 자동 저장
-import { PW, PH, GAP, drawPage, drawObj, drawStroke, unionBox, solid, piece, looseEnd, pageCanvas, setOnImage } from './render.js';
+import { PW, PH, GAP, drawPage, drawObj, drawStroke, drawTape, unionBox, outline, inkPath, piece, looseEnd, pageCanvas, setOnImage } from './render.js';
+import { rotate, slant } from './geom.js';
 import { saveNote, getNote, loadPages, uid, cfg } from './store.js';
 
 export const ADD_H = 96; // 마지막 장 아래 "페이지 추가" 영역 높이
@@ -11,6 +12,8 @@ export const on = (n, f) => bus.addEventListener(n, e => f(e.detail));
 export const S = {
   note: null, pages: [], cam: { x: 0, y: 0, z: 1 }, tool: 'pen', prevDraw: 'pen', lastTool: 'pen',
   sel: null, action: null, cursor: null, undo: [], redo: [], clip: null, moving: false,
+  inset: { t: 12, b: 12 }, // 떠 있는 막대에 가려지는 위아래 폭
+  read: false, ruler: null, // ruler: { x, y, a } 화면 좌표와 각도
 };
 
 const $ = id => document.getElementById(id);
@@ -36,12 +39,12 @@ const ADD_W = 260; // 손바닥에 스치지 않도록 가운데 버튼만 반�
 export const inAddStrip = (wx, wy) => Math.abs(wx - PW / 2) <= ADD_W / 2 && wy >= topOf(S.pages.length) && wy <= topOf(S.pages.length) + ADD_H - 12;
 
 export function setCam(x, y, z = S.cam.z) {
-  const M = 12, total = topOf(S.pages.length) + ADD_H;
+  const M = 12, { t, b } = S.inset, total = topOf(S.pages.length) + ADD_H;
   const cw = PW * z, ch = total * z;
   S.cam = {
     z,
     x: cw + M * 2 <= W ? (W - cw) / 2 : Math.min(M, Math.max(W - cw - M, x)),
-    y: ch + M * 2 <= H ? M : Math.min(M, Math.max(H - ch - M, y)),
+    y: ch + t + b <= H ? t : Math.min(t, Math.max(H - ch - b, y)),
   };
   redraw();
 }
@@ -53,14 +56,20 @@ export function zoomAt(x, y, z) {
   const k = z / S.cam.z;
   setCam(x - (x - S.cam.x) * k, y - (y - S.cam.y) * k, z);
 }
-export const goPage = i => setCam(S.cam.x, 12 - topOf(i) * S.cam.z);
+export const goPage = i => setCam(S.cam.x, S.inset.t - topOf(i) * S.cam.z);
+export function setInset(t, b) {
+  if (t === S.inset.t && b === S.inset.b) return;
+  const atTop = Math.abs(S.cam.y - S.inset.t) < 1;
+  S.inset = { t, b };
+  if (S.note) setCam(S.cam.x, atTop ? t : S.cam.y);
+}
 
 /* ---------- 렌더링 ---------- */
 export function redraw() { dBase = dLive = true; raf ||= requestAnimationFrame(frame); }
 export function redrawLive() { dLive = true; raf ||= requestAnimationFrame(frame); }
 setOnImage(redraw);
 
-const desk = () => getComputedStyle(document.documentElement).getPropertyValue('--desk').trim() || '#c9c9c7';
+const desk = () => getComputedStyle(document.documentElement).getPropertyValue('--desk').trim() || '#e4e4e8';
 let deskColor = desk();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { deskColor = desk(); redraw(); });
 
@@ -89,12 +98,13 @@ function drawBase() {
     drawPage(bc, p, [x0, y0 - t, x1, y1 - t], skip);
   });
   const t = topOf(S.pages.length);
-  if (t < y1) {
+  if (t < y1 && !S.read) {
     pageTf(bc, S.pages.length);
-    bc.strokeStyle = bc.fillStyle = '#7d7d7a'; bc.lineWidth = 1.5; bc.setLineDash([7, 6]);
-    bc.strokeRect((PW - ADD_W) / 2, 1, ADD_W, ADD_H - 14); bc.setLineDash([]);
-    bc.font = '18px system-ui, sans-serif'; bc.textAlign = 'center'; bc.textBaseline = 'middle';
-    bc.fillText('+ 페이지', PW / 2, (ADD_H - 14) / 2);
+    bc.fillStyle = 'rgba(128,128,138,.2)'; bc.beginPath();
+    const h = ADD_H - 22, x = (PW - ADD_W) / 2, r = h / 2;
+    bc.arc(x + r, r, r, Math.PI / 2, -Math.PI / 2); bc.arc(x + ADD_W - r, r, r, -Math.PI / 2, Math.PI / 2); bc.fill();
+    bc.fillStyle = '#77777f'; bc.font = '500 22px system-ui, sans-serif'; bc.textAlign = 'center'; bc.textBaseline = 'middle';
+    bc.fillText('페이지 추가', PW / 2, r + 1);
   }
   lastFull = performance.now(); cost = lastFull - now;
   if (S.moving && cost > 11) {
@@ -104,23 +114,31 @@ function drawBase() {
   } else snapCam = null;
 }
 
+const KEY = '#387aff';
 function drawLive() {
   lc.setTransform(1, 0, 0, 1, 0, 0);
   lc.clearRect(0, 0, live.width, live.height);
   const a = S.action, z = S.cam.z;
   if (a?.kind === 'lasso' && a.poly.length > 1) {
-    pageTf(lc, a.page); lc.strokeStyle = '#111'; lc.fillStyle = 'rgba(0,0,0,.05)'; lc.lineWidth = 1.6 / z; lc.setLineDash([6 / z, 4 / z]);
+    pageTf(lc, a.page); lc.strokeStyle = KEY; lc.fillStyle = 'rgba(56,122,255,.08)'; lc.lineWidth = 1.6 / z; lc.setLineDash([6 / z, 4 / z]);
     lc.beginPath(); a.poly.forEach(([x, y]) => lc.lineTo(x, y)); lc.fill(); lc.stroke(); lc.setLineDash([]);
   }
   const s = S.sel;
   if (s) {
     const i = pageIndex(s.page);
     pageTf(lc, i);
+    if (a?.kind === 'rotate') { lc.translate(a.cx, a.cy); lc.rotate(a.rot); lc.translate(-a.cx, -a.cy); }
     if (a?.sel) { lc.save(); lc.transform(a.s, 0, 0, a.s, a.tx, a.ty); s.objs.forEach(o => drawObj(lc, o)); lc.restore(); }
     const b = selBox();
-    lc.strokeStyle = '#111'; lc.lineWidth = 1.4 / z; lc.setLineDash([5 / z, 4 / z]); lc.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]); lc.setLineDash([]);
+    lc.strokeStyle = KEY; lc.lineWidth = 1.4 / z; lc.setLineDash([5 / z, 4 / z]); lc.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]); lc.setLineDash([]);
     lc.fillStyle = '#fff'; lc.beginPath(); lc.arc(b[2], b[3], 7 / z, 0, 7); lc.fill(); lc.stroke();
+    if (canRotate()) {
+      const [hx, hy] = rotHandle(b);
+      lc.beginPath(); lc.moveTo(hx, b[1]); lc.lineTo(hx, hy); lc.stroke();
+      lc.beginPath(); lc.arc(hx, hy, 7 / z, 0, 7); lc.fill(); lc.stroke();
+    }
   }
+  if (S.ruler) drawRuler();
   const c = S.cursor;
   if (c && a?.kind !== 'ink') {
     lc.setTransform(dpr, 0, 0, dpr, 0, 0); lc.beginPath();
@@ -129,6 +147,32 @@ function drawLive() {
     else { lc.fillStyle = 'rgba(255,255,255,.4)'; lc.fill(); lc.strokeStyle = '#55657a'; lc.lineWidth = 1; lc.stroke(); }
   }
 }
+/* ---------- 자 ---------- */
+export const RULER = 38; // 폭의 절반(px)
+export function toggleRuler() {
+  S.ruler = S.ruler ? null : { x: W / 2, y: H * .45, a: 0 };
+  redrawLive();
+}
+function drawRuler() {
+  const { x, y, a } = S.ruler, L = Math.hypot(W, H), mm = 96 / 25.4 * S.cam.z;
+  lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+  lc.save(); lc.translate(x, y); lc.rotate(a);
+  lc.fillStyle = 'rgba(246,247,250,.86)'; lc.fillRect(-L, -RULER, L * 2, RULER * 2);
+  lc.strokeStyle = 'rgba(60,64,72,.55)'; lc.lineWidth = 1;
+  lc.strokeRect(-L, -RULER, L * 2, RULER * 2);
+  lc.beginPath();
+  const step = mm > 3 ? 1 : mm > 1.4 ? 5 : 10;
+  for (let i = 0; i * mm < L; i += step) for (const s of i ? [1, -1] : [1]) {
+    const h = i % 10 === 0 ? 13 : i % 5 === 0 ? 9 : 5;
+    lc.moveTo(s * i * mm, -RULER); lc.lineTo(s * i * mm, -RULER + h); lc.moveTo(s * i * mm, RULER); lc.lineTo(s * i * mm, RULER - h);
+  }
+  lc.stroke();
+  lc.restore();
+  const deg = Math.round(((-a * 180 / Math.PI) % 180 + 180) % 180);
+  lc.fillStyle = 'rgba(30,32,38,.85)'; lc.beginPath(); lc.arc(x, y, 19, 0, 7); lc.fill();
+  lc.fillStyle = '#fff'; lc.font = '600 13px system-ui, sans-serif'; lc.textAlign = 'center'; lc.textBaseline = 'middle'; lc.fillText(deg + '°', x + 1, y + 1);
+}
+
 /* ---------- 쓰는 중인 잉크 ---------- */
 let inkToken = 0, tailBox = null;
 const alphaOf = k => k === 'hl' ? .45 : k === 'pencil' ? .72 : 1;
@@ -139,16 +183,16 @@ function wipeInk() {
 }
 export function inkStart(a) {
   wipeInk();
-  a.drawn = 1;
+  a.drawn = 1; a.phase = 0;
   for (const c of [ic, tc]) { c.canvas.style.opacity = alphaOf(a.k); pageTf(c, a.page); c.fillStyle = a.c; }
 }
 /** 새로 들어온 만큼만 그린다. 획이 아무리 길어도 드는 시간이 같다. */
 export function inkDraw(a, tip = []) {
   const n = a.p.length / 3;
-  if (n - 1 > a.drawn) { ic.fill(piece(a.p, a.drawn, n - 1)); a.drawn = n - 1; }
+  if (n - 1 > a.drawn) { ic.fill(piece(a, a.drawn, n - 1)); a.drawn = n - 1; }
   const t = [...looseEnd(a.p), ...(n > 1 ? a.p.slice(-3) : []), ...tip], g = 2 + a.size;
   if (tailBox) tc.clearRect(...tailBox);
-  tc.fill(solid(t));
+  tc.fill(inkPath(a, t));
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i < t.length; i += 3) {
     const r = t[i + 2] + g;
@@ -158,7 +202,8 @@ export function inkDraw(a, tip = []) {
 }
 export function inkShape(a) {
   wipeInk();
-  pageTf(ic, a.page); ic.fill(solid(a.shape.p));
+  pageTf(ic, a.page);
+  if (a.k === 'tape') drawTape(ic, { c: a.c, p: a.shape.p }); else ic.fill(outline({ p: a.shape.p, sharp: true, d: a.d, u: a.size }));
 }
 /** 본 캔버스에 옮겨 그린 획이 화면에 나온 다음에 지워야 깜빡이지 않는다 */
 export function inkEnd(now) {
@@ -197,9 +242,20 @@ export function selBox() {
   return a?.sel ? [q[0] * a.s + a.tx, q[1] * a.s + a.ty, q[2] * a.s + a.tx, q[3] * a.s + a.ty] : q;
 }
 export function select(page, objs) { S.sel = objs.length ? { page, objs } : null; redrawLive(); emit('sel'); }
+export const canRotate = () => !!S.sel && S.sel.objs.every(o => o.t === 's');
+export const rotHandle = b => [(b[0] + b[2]) / 2, b[1] - 26 / S.cam.z];
+export function rotateSel(a) {
+  const b = unionBox(S.sel.objs), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+  mapSel(o => o.t === 's' ? { ...o, p: rotate(o.p, a, cx, cy) } : { ...o });
+}
+/** 비뚤게 쓴 줄을 수평으로 */
+export function straighten() {
+  const a = slant(S.sel.objs.filter(o => o.t === 's').map(o => o.p));
+  if (Math.abs(a) > .004) rotateSel(-a);
+}
 export const transform = (o, s, tx, ty) => o.t === 's'
-  ? { ...o, p: o.p.map((v, i) => i % 3 === 0 ? v * s + tx : i % 3 === 1 ? v * s + ty : v * s) }
-  : { ...o, x: o.x * s + tx, y: o.y * s + ty, w: o.w * s, h: o.h * s };
+  ? { ...o, ...(o.u && { u: o.u * s }), p: o.p.map((v, i) => i % 3 === 0 ? v * s + tx : i % 3 === 1 ? v * s + ty : v * s) }
+  : { ...o, ...(o.t === 'x' && { sz: o.sz * s }), x: o.x * s + tx, y: o.y * s + ty, w: o.w * s, h: o.h * s };
 
 /** 선택된 객체를 fn 결과(객체/null)로 바꿔 넣는다 */
 export function mapSel(fn) {
@@ -225,6 +281,25 @@ export function paste() {
 export function viewCenter(i) {
   const [x, y] = toWorld(W / 2, H * .4);
   return [Math.max(120, Math.min(PW - 120, x)), Math.max(80, Math.min(PH - 80, y - topOf(i)))];
+}
+
+/** 화면의 한 점에 테이프가 있으면 떼거나 다시 붙인다. 보기만 바꾸는 것이라 실행 취소에는 넣지 않는다. */
+export function tapTape(x, y) {
+  const [wx, wy] = toWorld(x, y), i = pageAt(wx, wy);
+  if (i < 0) return false;
+  const py = wy - topOf(i), hit = S.pages[i].objs.filter(o => o.k === 'tape' && onTape(o, wx, py)).at(-1);
+  if (!hit) return false;
+  S.pages = withPage(S.pages[i].id, p => p.objs.map(o => o === hit ? { ...o, open: !o.open } : o)); touch();
+  return true;
+}
+function onTape({ p }, x, y) {
+  const n = p.length, dx = p[n - 3] - p[0], dy = p[n - 2] - p[1], l = Math.hypot(dx, dy) || 1;
+  const along = ((x - p[0]) * dx + (y - p[1]) * dy) / l, off = Math.abs((x - p[0]) * dy - (y - p[1]) * dx) / l;
+  return along >= 0 && along <= l && off <= p[2];
+}
+export function allTapes(open) {
+  S.pages = S.pages.map(p => p.objs.some(o => o.k === 'tape' && !!o.open !== open) ? { ...p, objs: p.objs.map(o => o.k === 'tape' ? { ...o, open } : o) } : p);
+  touch();
 }
 
 /* ---------- 도구 ---------- */
@@ -271,8 +346,7 @@ export function commitStroke(i, o) {
   pageTf(bc, i); bc.save(); bc.beginPath(); bc.rect(0, 0, PW, PH); bc.clip(); drawStroke(bc, o); bc.restore();
 }
 export const newPage = (paper = cfg.paper) => ({ id: uid(), paper, objs: [] });
-export function addPage(at = S.pages.length) {
-  const paper = S.pages[Math.max(0, at - 1)]?.paper;
+export function addPage(at = S.pages.length, paper = S.pages[Math.max(0, at - 1)]?.paper) {
   commit([...S.pages.slice(0, at), newPage(paper), ...S.pages.slice(at)]);
   goPage(at);
 }
@@ -283,7 +357,8 @@ const baseOf = (note, pages) => ({ note: note.rev, pages: new Map(pages.map(p =>
 const wire = 'BroadcastChannel' in window ? new BroadcastChannel('monun') : null;
 if (wire) wire.onmessage = e => { refresh(e.data); emit('saved-elsewhere'); };
 
-export function renameNote(title) { S.note.title = title; touch(false); }
+let own = new Set(); // 이 편집기에서 바꾼 노트 정보
+export function renameNote(title) { S.note.title = title; own.add('title'); touch(false); }
 export function flush() {
   clearTimeout(timer);
   const note = S.note;
@@ -295,7 +370,7 @@ export function flush() {
     const prev = new Set(stored), ids = new Set(cur.map(p => p.id));
     const changed = cur.filter(p => !prev.has(p)), removed = (note.order || []).filter(id => !ids.has(id));
     Object.assign(note, { order: cur.map(p => p.id), updated: Date.now() });
-    const { rev, conflict } = await saveNote({ ...note }, { changed, removed, all: cur, base: base_ });
+    const { rev, conflict } = await saveNote({ ...note }, { changed, removed, all: cur, base: base_, own: ['updated', 'thumb', 'glow', ...own] });
     wire?.postMessage(note.id);
     if (S.note !== note) return;
     if (conflict) {
@@ -335,19 +410,23 @@ export async function refresh(id = S.note?.id) {
     if (S.action || dirty) setTimeout(() => refresh(id), 400); else await reload();
   } catch (e) { console.error(e); }
 }
+/** 목록용 그림과, 그 뒤에 은은하게 깔 색(페이지에서 가장 눈에 띄는 잉크 색) */
 export async function makeThumb(page) {
-  return (await pageCanvas(page, .4)).toDataURL('image/jpeg', .8);
+  const c = await pageCanvas(page, .45), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let n = 0, r = 0, g = 0, b = 0;
+  for (let i = 0; i < d.length; i += 20) if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 70) { n++; r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+  return { thumb: c.toDataURL('image/jpeg', .8), glow: n > 60 ? `rgb(${[r, g, b].map(v => Math.round(v / n)).join(' ')})` : '' };
 }
 export function openNote(note, pages) {
-  Object.assign(S, { note, pages, undo: [], redo: [], sel: null, action: null, cursor: null });
-  stored = pages; thumbOf = pages[0]; dirty = false; base_ = baseOf(note, pages);
+  Object.assign(S, { note, pages, undo: [], redo: [], sel: null, action: null, cursor: null, ruler: null });
+  own = new Set(); stored = pages; thumbOf = pages[0]; dirty = false; base_ = baseOf(note, pages);
   const r = live.getBoundingClientRect(); W = r.width; H = r.height;
-  setCam(0, 12, fitZoom());
+  setCam(0, S.inset.t, fitZoom());
 }
 /** 저장이 끝난 것을 확인하고 닫는다. 저장하지 못했으면 false 를 돌려주고 열어 둔다. */
 export async function closeNote() {
   if (S.pages[0] !== thumbOf) {
-    try { S.note.thumb = await makeThumb(S.pages[0]); dirty = true; } catch (e) { console.error(e); }
+    try { Object.assign(S.note, await makeThumb(S.pages[0])); dirty = true; } catch (e) { console.error(e); }
   }
   await flush();
   if (dirty) return false;
