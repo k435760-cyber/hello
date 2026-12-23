@@ -177,7 +177,7 @@ let resizeLater = false;
 function resize() {
   if (S.action?.kind === 'ink') { resizeLater = true; return; }
   resizeLater = false;
-  const r = stage.getBoundingClientRect();
+  const r = live.getBoundingClientRect();
   if (!r.width || !r.height) return;
   const refit = Math.abs(S.cam.z - fitZoom()) < .001, [, wy] = toWorld(0, 0);
   W = r.width; H = r.height; dpr = Math.min(3, devicePixelRatio || 1);
@@ -304,7 +304,7 @@ export async function makeThumb(page) {
 export function openNote(note, pages) {
   Object.assign(S, { note, pages, undo: [], redo: [], sel: null, action: null, cursor: null });
   stored = pages; thumbOf = pages[0]; dirty = false;
-  const r = stage.getBoundingClientRect(); W = r.width; H = r.height;
+  const r = live.getBoundingClientRect(); W = r.width; H = r.height;
   setCam(0, 12, fitZoom());
 }
 export async function closeNote() {
