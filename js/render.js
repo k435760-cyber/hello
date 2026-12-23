@@ -1,0 +1,194 @@
+import { bounds, dist } from './geom.js';
+import { compile } from './expr.js';
+
+export const PW = 794, PH = 1123, GAP = 24; // A4 @96dpi
+const FONT = '"Times New Roman", Georgia, serif';
+
+const geo = new WeakMap(); // 획 객체는 불변이라 경로를 객체 단위로 캐시한다
+
+export function buildPath(p, sharp) {
+  const path = new Path2D(), n = p.length / 3, s = [];
+  if (sharp || n < 3) s.push(...p);
+  else {
+    s.push(p[0], p[1], p[2]);
+    for (let i = 1; i < n - 1; i++) {
+      const a = i * 3 - 3, b = i * 3, c = i * 3 + 3;
+      const m0 = i === 1 ? [p[0], p[1], p[2]] : [0, 1, 2].map(k => (p[a + k] + p[b + k]) / 2);
+      const m1 = i === n - 2 ? [p[c], p[c + 1], p[c + 2]] : [0, 1, 2].map(k => (p[b + k] + p[c + k]) / 2);
+      const steps = Math.max(1, Math.min(16, Math.ceil(dist(m0[0], m0[1], m1[0], m1[1]) / 1.5)));
+      for (let k = 1; k <= steps; k++) {
+        const t = k / steps, u = 1 - t;
+        for (let j = 0; j < 3; j++) s.push(u * u * m0[j] + 2 * u * t * p[b + j] + t * t * m1[j]);
+      }
+    }
+  }
+  // 원과 사다리꼴을 모두 같은 방향으로 감아 nonzero 채우기에서 합집합이 되게 한다
+  for (let i = 0; i < s.length; i += 3) {
+    const x = s[i], y = s[i + 1], r = s[i + 2];
+    path.moveTo(x + r, y); path.arc(x, y, r, 0, Math.PI * 2);
+    if (!i) continue;
+    const ax = s[i - 3], ay = s[i - 2], ar = s[i - 1], l = dist(x, y, ax, ay);
+    if (l < .05) continue;
+    const nx = -(y - ay) / l, ny = (x - ax) / l;
+    path.moveTo(ax - nx * ar, ay - ny * ar); path.lineTo(x - nx * r, y - ny * r);
+    path.lineTo(x + nx * r, y + ny * r); path.lineTo(ax + nx * ar, ay + ny * ar); path.closePath();
+  }
+  return path;
+}
+
+export function bbox(o) {
+  if (o.t !== 's') return [o.x, o.y, o.x + o.w, o.y + o.h];
+  let g = geo.get(o);
+  if (!g) geo.set(o, g = {});
+  return g.box ??= bounds(o.p);
+}
+export function unionBox(objs) {
+  return objs.map(bbox).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+}
+
+export function drawStroke(ctx, o) {
+  bbox(o);
+  const g = geo.get(o);
+  g.path ??= buildPath(o.p, o.sharp);
+  ctx.save();
+  ctx.fillStyle = o.c;
+  if (o.k === 'hl') { ctx.globalAlpha = .45; ctx.globalCompositeOperation = 'multiply'; }
+  else if (o.k === 'pencil') ctx.globalAlpha = .72;
+  ctx.fill(g.path);
+  ctx.restore();
+}
+
+/* ---------- 이미지·수식 ---------- */
+const imgs = new Map();
+let onImage = () => {};
+export const setOnImage = f => { onImage = f; };
+const srcOf = o => o.t === 'i' ? o.src : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(o.svg.replaceAll('currentColor', o.c));
+const keyOf = o => o.t === 'i' ? o.src : o.c + o.svg;
+function image(o) {
+  const k = keyOf(o);
+  let im = imgs.get(k);
+  if (!im) {
+    if (imgs.size > 300) imgs.clear();
+    imgs.set(k, im = new Image());
+    im.onload = () => onImage();
+    im.src = srcOf(o);
+  }
+  return im;
+}
+export const ready = objs => Promise.all(objs.filter(o => o.t === 'i' || o.t === 'f').map(o => image(o).decode().catch(() => {})));
+
+/* ---------- 함수 그래프 ---------- */
+const fns = new Map();
+function fn(e) {
+  if (!fns.has(e)) { let f = null; try { f = compile(e); } catch { /* 잘못된 식은 그리지 않는다 */ } fns.set(e, f); }
+  return fns.get(e);
+}
+function tick(span) {
+  const raw = span / 8, b = 10 ** Math.floor(Math.log10(raw)), m = raw / b;
+  return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * b;
+}
+export function drawGraph(ctx, o) {
+  const [xa, xb, ya, yb] = o.v, { w, h } = o;
+  const X = x => (x - xa) / (xb - xa) * w, Y = y => h - (y - ya) / (yb - ya) * h;
+  ctx.save();
+  ctx.translate(o.x, o.y);
+  ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.fillStyle = '#fff'; ctx.fill(); ctx.clip();
+  const sx = tick(xb - xa), sy = tick(yb - ya), fs = Math.max(7, Math.min(13, w / 28));
+  const lab = (v, s) => String(+v.toFixed(Math.max(0, -Math.floor(Math.log10(s)))));
+  ctx.lineWidth = .6; ctx.strokeStyle = '#d5dce6'; ctx.beginPath();
+  for (let i = Math.ceil(xa / sx); i * sx <= xb; i++) { ctx.moveTo(X(i * sx), 0); ctx.lineTo(X(i * sx), h); }
+  for (let i = Math.ceil(ya / sy); i * sy <= yb; i++) { ctx.moveTo(0, Y(i * sy)); ctx.lineTo(w, Y(i * sy)); }
+  ctx.stroke();
+  const ox = Math.max(0, Math.min(w, X(0))), oy = Math.max(0, Math.min(h, Y(0))), k = fs * .55;
+  ctx.strokeStyle = ctx.fillStyle = '#39424f'; ctx.lineWidth = 1.1;
+  ctx.beginPath(); ctx.moveTo(0, oy); ctx.lineTo(w, oy); ctx.moveTo(ox, h); ctx.lineTo(ox, 0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(w, oy); ctx.lineTo(w - k * 1.6, oy - k * .7); ctx.lineTo(w - k * 1.6, oy + k * .7);
+  ctx.moveTo(ox, 0); ctx.lineTo(ox - k * .7, k * 1.6); ctx.lineTo(ox + k * .7, k * 1.6); ctx.fill();
+  ctx.font = `${fs}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  const ly = oy > h - fs * 1.4 ? oy - fs * 1.2 : oy + 2;
+  for (let i = Math.ceil(xa / sx); i * sx <= xb; i++) if (i && X(i * sx) > fs && X(i * sx) < w - fs * 1.6) ctx.fillText(lab(i * sx, sx), X(i * sx), ly);
+  ctx.textBaseline = 'middle'; ctx.textAlign = ox < fs * 2.4 ? 'left' : 'right';
+  const lx = ox < fs * 2.4 ? ox + 3 : ox - 3;
+  for (let i = Math.ceil(ya / sy); i * sy <= yb; i++) if (i && Y(i * sy) > fs * 1.6 && Y(i * sy) < h - fs) ctx.fillText(lab(i * sy, sy), lx, Y(i * sy));
+  ctx.font = `italic ${fs * 1.15}px ${FONT}`; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; ctx.fillText('x', w - 2, oy - k);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText('y', ox + k + 1, 0);
+
+  ctx.lineWidth = Math.max(1.4, w / 200); ctx.lineJoin = 'round';
+  for (const { e, c } of o.fs) {
+    const f = fn(e);
+    if (!f) continue;
+    ctx.strokeStyle = c; ctx.beginPath();
+    let prev = NaN;
+    for (let px = 0; px <= w; px += .5) {
+      const y = f(xa + px / w * (xb - xa));
+      if (!Number.isFinite(y)) { prev = NaN; continue; }
+      const py = Math.max(-h * 9, Math.min(h * 10, Y(y)));
+      // 점근선: 부호가 뒤집히며 화면 높이보다 크게 뛰면 잇지 않는다
+      const jump = Number.isNaN(prev) || (Math.abs(py - prev) > h && (py - h / 2) * (prev - h / 2) < 0);
+      jump ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      prev = py;
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export function drawObj(ctx, o) {
+  if (o.t === 's') return drawStroke(ctx, o);
+  if (o.t === 'g') return drawGraph(ctx, o);
+  const im = image(o);
+  if (im.complete && im.naturalWidth) ctx.drawImage(im, o.x, o.y, o.w, o.h);
+}
+
+/* ---------- 종이 ---------- */
+export const PAPERS = { grid: '모눈', dots: '점', lined: '줄', axes: '좌표평면', blank: '무지' };
+export function drawPaper(ctx, type) {
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PW, PH);
+  const S = 20, ox = (PW % S) / 2, oy = (PH % S) / 2;
+  ctx.lineWidth = .6; ctx.strokeStyle = '#cbdcee'; ctx.beginPath();
+  if (type === 'grid' || type === 'axes') {
+    for (let x = ox; x <= PW; x += S) { ctx.moveTo(x, 0); ctx.lineTo(x, PH); }
+    for (let y = oy; y <= PH; y += S) { ctx.moveTo(0, y); ctx.lineTo(PW, y); }
+    ctx.stroke();
+  } else if (type === 'lined') {
+    for (let y = 90; y < PH - 30; y += 32) { ctx.moveTo(0, y); ctx.lineTo(PW, y); }
+    ctx.stroke();
+    ctx.strokeStyle = '#f0b9b4'; ctx.beginPath(); ctx.moveTo(72, 0); ctx.lineTo(72, PH); ctx.stroke();
+  } else if (type === 'dots') {
+    ctx.fillStyle = '#a9bdd2';
+    for (let x = ox; x <= PW; x += S) for (let y = oy; y <= PH; y += S) ctx.rect(x - .7, y - .7, 1.4, 1.4);
+    ctx.fill();
+  }
+  if (type === 'axes') {
+    const cx = ox + S * Math.round((PW / 2 - ox) / S), cy = oy + S * Math.round((PH / 2 - oy) / S);
+    ctx.strokeStyle = ctx.fillStyle = '#4a5666'; ctx.lineWidth = 1.2; ctx.beginPath();
+    ctx.moveTo(24, cy); ctx.lineTo(PW - 24, cy); ctx.moveTo(cx, PH - 24); ctx.lineTo(cx, 24); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(PW - 18, cy); ctx.lineTo(PW - 29, cy - 5); ctx.lineTo(PW - 29, cy + 5);
+    ctx.moveTo(cx, 18); ctx.lineTo(cx - 5, 29); ctx.lineTo(cx + 5, 29); ctx.fill();
+    ctx.font = `italic 16px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('x', PW - 24, cy + 16); ctx.fillText('y', cx + 16, 24); ctx.fillText('O', cx - 11, cy + 12);
+  }
+}
+
+/** ctx 는 페이지 좌표계. view=[x0,y0,x1,y1] 밖의 객체는 건너뛴다. */
+export function drawPage(ctx, page, view, skip) {
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, PW, PH); ctx.clip();
+  drawPaper(ctx, page.paper);
+  for (const o of page.objs) {
+    if (skip?.has(o)) continue;
+    if (view) { const b = bbox(o); if (b[2] < view[0] || b[0] > view[2] || b[3] < view[1] || b[1] > view[3]) continue; }
+    drawObj(ctx, o);
+  }
+  ctx.restore();
+}
+export async function pageCanvas(page, scale) {
+  await ready(page.objs);
+  const c = document.createElement('canvas');
+  c.width = Math.round(PW * scale); c.height = Math.round(PH * scale);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.scale(scale, scale);
+  drawPage(ctx, page);
+  return c;
+}

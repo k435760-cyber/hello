@@ -1,0 +1,431 @@
+// 펜·손가락·마우스 입력. 펜은 쓰고, 손가락은 이동/확대하고, 손바닥은 무시한다.
+import { S, toWorld, topOf, pageAt, pageIndex, inAddStrip, setCam, zoomAt, clampZoom, fitZoom, redraw, redrawLive, setTool, run, undo, redo,
+  commit, commitStroke, withPage, addPage, select, selBox, transform, emit, currentPage, goPage } from './editor.js';
+import { dist, hitStroke, cutStroke, isScratch, strokeLength, bounds, segDist, inPoly, recognize, lineVerts, vertsToPoints } from './geom.js';
+import { bbox, PW, PH } from './render.js';
+import { cfg, setCfg } from './store.js';
+import { radial } from './radial.js';
+
+const live = document.getElementById('live');
+let rect = live.getBoundingClientRect();
+const pos = e => [e.clientX - rect.left, e.clientY - rect.top];
+const now = () => performance.now();
+
+/* ================= 그리기 동작 ================= */
+const altitude = e => e.altitudeAngle ?? Math.atan(1 / (Math.hypot(Math.tan((e.tiltX || 0) * Math.PI / 180), Math.tan((e.tiltY || 0) * Math.PI / 180)) || 1e-6));
+
+function radius(e, a, dir) {
+  if (a.k === 'hl') return a.size / 2;
+  const pr = e.pointerType === 'pen' ? e.pressure || .2 : .5;
+  let f = Math.max(.25, 1 + cfg.pressure * (.45 + 1.15 * pr - 1));
+  if (a.k === 'pencil') f *= .8 + Math.max(0, 1 - altitude(e)) * 7;              // 눕히면 넓게
+  if (a.k === 'nib') f *= .4 + 1.1 * Math.abs(Math.sin(dir - (e.twist ? e.twist * Math.PI / 180 : -Math.PI / 4))); // 배럴롤을 주는 기기면 펜촉 각도로 쓴다
+  return a.size / 2 * f;
+}
+function addPoint(a, e, out, last) {
+  const [wx, wy] = toWorld(...pos(e)), y = wy - topOf(a.page);
+  const [lx, ly, lr] = last;
+  const nx = lx + (wx - lx) * .62, ny = ly + (y - ly) * .62;
+  if (dist(nx, ny, lx, ly) < .35 / S.cam.z) return last;
+  const r = lr + (radius(e, a, Math.atan2(y - ly, wx - lx)) - lr) * .4;
+  out.push(nx, ny, r);
+  return [nx, ny, r];
+}
+const eraserR = () => cfg.eraserSize / S.cam.z;
+
+function start(e, override) {
+  const [x, y] = pos(e), [wx, wy] = toWorld(x, y);
+  const tool = override || S.tool, i = pageAt(wx, wy);
+  if (i < 0) { if (inAddStrip(wx, wy)) addPage(); return; }
+  const py = wy - topOf(i), id = S.pages[i].id;
+  const common = { page: i, id, x0: x, y0: y, x, y, t0: now(), type: e.pointerType, before: S.pages, tool, far: 0 };
+  if (tool === 'pen' || tool === 'hl') {
+    const k = tool === 'hl' ? 'hl' : cfg.penKind;
+    const a = S.action = { ...common, kind: 'ink', k, c: k === 'hl' ? cfg.hlColor : cfg.color, size: k === 'hl' ? cfg.hlSize : cfg.size, p: [], pred: [] };
+    a.last = [wx, py, radius(e, a, 0)];
+    a.p.push(...a.last);
+  } else if (tool === 'eraser') {
+    S.action = { ...common, kind: 'erase', wx, wy: py };
+    erase(wx, py);
+  } else {
+    const s = S.sel;
+    if (s && pageIndex(s.page) === i) {
+      const b = selBox(), g = 20 / S.cam.z;
+      if (dist(wx, py, b[2], b[3]) < g) S.action = { ...common, kind: 'scale', sel: true, s: 1, tx: 0, ty: 0, b, wx, wy: py };
+      else if (wx > b[0] && wx < b[2] && py > b[1] && py < b[3]) S.action = { ...common, kind: 'move', sel: true, s: 1, tx: 0, ty: 0, b, wx, wy: py };
+    }
+    if (!S.action) { select(null, []); S.action = { ...common, kind: 'lasso', poly: [[wx, py]] }; }
+    else { redraw(); emit('sel'); }
+  }
+  S.cursor = tool === 'eraser' ? { x, y, r: cfg.eraserSize } : null;
+  armHold();
+  redrawLive();
+}
+
+function move(e) {
+  const a = S.action;
+  if (!a) return;
+  const [x, y] = pos(e);
+  a.x = x; a.y = y; a.far = Math.max(a.far, dist(x, y, a.x0, a.y0));
+  if (dist(x, y, a.hx, a.hy) > 4) armHold();
+  let evs = e.getCoalescedEvents?.() ?? [];
+  if (!evs.length) evs = [e];
+  if (a.kind === 'ink') {
+    if (a.shape) {
+      if (a.shape.kind === 'line') {
+        const [wx, wy] = toWorld(x, y);
+        a.shape.p = vertsToPoints(lineVerts(...a.shape.from, wx, wy - topOf(a.page)), a.size / 2);
+      }
+    } else {
+      for (const c of evs) a.last = addPoint(a, c, a.p, a.last);
+      a.pred = [];
+      let l = a.last;
+      for (const c of (e.getPredictedEvents?.() ?? []).slice(0, 3)) l = addPoint(a, c, a.pred, l);
+    }
+  } else {
+    for (const c of evs) {
+      const [wx, w] = toWorld(...pos(c)), wy = w - topOf(a.page);
+      if (a.kind === 'erase') erase(wx, wy);
+      else if (a.kind === 'lasso') a.poly.push([wx, wy]);
+      else if (a.kind === 'move') {
+        // 페이지 밖으로 잃어버리지 않게 가운데는 항상 종이 안에 둔다
+        const cx = (a.b[0] + a.b[2]) / 2, cy = (a.b[1] + a.b[3]) / 2;
+        a.tx = Math.max(-cx, Math.min(PW - cx, wx - a.wx)); a.ty = Math.max(-cy, Math.min(PH - cy, wy - a.wy));
+      } else if (a.kind === 'scale') {
+        const [l, t, r, b] = a.b;
+        a.s = Math.max(.1, Math.min(12, ((wx - l) * (r - l) + (wy - t) * (b - t)) / ((r - l) ** 2 + (b - t) ** 2)));
+        a.tx = l * (1 - a.s); a.ty = t * (1 - a.s);
+      }
+    }
+  }
+  if (a.kind === 'erase') S.cursor = { x, y, r: cfg.eraserSize };
+  redrawLive();
+}
+
+function erase(wx, wy) {
+  const a = S.action, rad = eraserR();
+  const x0 = Math.min(a.wx, wx) - rad, x1 = Math.max(a.wx, wx) + rad, y0 = Math.min(a.wy, wy) - rad, y1 = Math.max(a.wy, wy) + rad;
+  let hit = false;
+  const objs = S.pages[a.page].objs.flatMap(o => {
+    if (o.t !== 's') return [o];
+    const b = bbox(o);
+    if (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1 || !hitStroke(o.p, a.wx, a.wy, wx, wy, rad)) return [o];
+    hit = true;
+    return cfg.eraserMode === 'stroke' ? [] : cutStroke(o.p, a.wx, a.wy, wx, wy, rad).map(p => ({ ...o, p, sharp: true }));
+  });
+  a.wx = wx; a.wy = wy;
+  if (hit) { S.pages = withPage(a.id, () => objs); redraw(); }
+}
+
+let lastTap = null;
+function finish(e) {
+  const a = S.action;
+  clearTimeout(hold);
+  if (!a) return;
+  S.action = null;
+  if (a.kind === 'ink') endInk(a, e);
+  else if (a.kind === 'erase') {
+    const after = S.pages;
+    if (after !== a.before) { S.pages = a.before; commit(after); }
+    S.cursor = null;
+    if (a.type === 'pen' && a.tool === S.tool && a.far < 5 && now() - a.t0 < 250 && !doubleTapped(a)) lastTap = { t: now(), x: a.x0, y: a.y0 };
+  } else if (a.kind === 'lasso') endLasso(a);
+  else {
+    const box = S.sel;
+    if (a.s !== 1 || a.tx || a.ty) {
+      const m = new Map(box.objs.map(o => [o, transform(o, a.s, a.tx, a.ty)]));
+      commit(withPage(box.page, p => p.objs.map(o => m.get(o) ?? o)));
+      select(box.page, [...m.values()]);
+    } else { redraw(); emit('sel'); }
+  }
+  redrawLive();
+}
+
+function endInk(a, e) {
+  const quick = a.far < 5 && now() - a.t0 < 250;
+  if (a.type === 'pen' && quick && doubleTapped(a)) return;
+  if (!a.shape && e && e.type === 'pointerup' && a.far > 1) {
+    const [wx, wy] = toWorld(...pos(e)); // 보정 지연으로 끝이 짧아지지 않게 마지막 위치까지 잇는다
+    a.p.push(wx, wy - topOf(a.page), a.last[2]);
+  }
+  if (cfg.scratch && a.k !== 'hl' && !a.shape && isScratch(a.p)) {
+    const [x0, y0, x1, y1] = bounds(a.p), g = 4;
+    const inBox = o => { let c = 0; for (let i = 0; i < o.p.length; i += 3) if (o.p[i] > x0 - g && o.p[i] < x1 + g && o.p[i + 1] > y0 - g && o.p[i + 1] < y1 + g) c++; return c * 3 / o.p.length > .7; };
+    const near = o => { for (let i = 0; i < o.p.length; i += 3) for (let j = 3; j < a.p.length; j += 3) if (segDist(o.p[i], o.p[i + 1], a.p[j - 3], a.p[j - 2], a.p[j], a.p[j + 1]) < 5) return true; return false; };
+    const gone = new Set(S.pages[a.page].objs.filter(o => o.t === 's' && inBox(o) && near(o)));
+    if (gone.size) { commit(withPage(a.id, p => p.objs.filter(o => !gone.has(o)))); return; }
+  }
+  const p = (a.shape ? a.shape.p : a.p).map(v => Math.round(v * 100) / 100);
+  commitStroke(a.page, { t: 's', k: a.k, c: a.c, p, ...(a.shape && { sharp: true }) });
+  if (quick) lastTap = { t: now(), x: a.x0, y: a.y0, before: a.before };
+}
+
+/** 펜촉으로 같은 자리를 톡톡: 점 두 개를 남기지 않고 지정한 동작을 실행 */
+function doubleTapped(a) {
+  const l = lastTap;
+  lastTap = null;
+  if (cfg.doubleTap === 'none' || !l || now() - l.t > 380 || dist(a.x0, a.y0, l.x, l.y) > 7) return false;
+  if (l.before && S.undo.at(-1) === l.before) { S.action = null; undo(); S.redo.pop(); emit('change'); }
+  cfg.doubleTap === 'radial' ? radial.open(a.x0, a.y0) : run(cfg.doubleTap);
+  return true;
+}
+
+function endLasso(a) {
+  const objs = S.pages[a.page].objs, [x, y] = a.poly[0];
+  if (a.far < 6) {
+    if (a.type === 'pen' && doubleTapped(a)) return;
+    lastTap = { t: now(), x: a.x0, y: a.y0 };
+    const g = 8 / S.cam.z;
+    const hit = objs.findLast?.(o => o.t === 's' ? hitStroke(o.p, x, y, x, y, g) : inBoxOf(o, x, y));
+    return select(a.id, hit ? [hit] : []);
+  }
+  select(a.id, objs.filter(o => {
+    if (o.t !== 's') return inPoly(o.x + o.w / 2, o.y + o.h / 2, a.poly);
+    let c = 0;
+    for (let i = 0; i < o.p.length; i += 3) c += inPoly(o.p[i], o.p[i + 1], a.poly);
+    return c * 3 / o.p.length > .6;
+  }));
+}
+const inBoxOf = (o, x, y) => { const b = bbox(o); return x > b[0] && x < b[2] && y > b[1] && y < b[3]; };
+
+export function cancel() {
+  clearTimeout(hold);
+  const a = S.action;
+  if (!a) return;
+  S.action = null;
+  if (a.kind === 'erase') S.pages = a.before;
+  S.cursor = null;
+  redraw(); emit('sel');
+}
+
+/* 멈춤 감지: 그리다가 멈추면 도형 보정, 처음부터 멈춰 있으면 빠른 메뉴 */
+let hold = 0;
+function armHold() {
+  const a = S.action;
+  clearTimeout(hold);
+  if (!a) return;
+  a.hx = a.x; a.hy = a.y;
+  hold = setTimeout(() => {
+    if (S.action !== a) return;
+    if (a.far < 5) {
+      if (cfg.longPress && !a.sel) { const { x0, y0 } = a; cancel(); radial.open(x0, y0, true); }
+    } else if (a.kind === 'ink' && cfg.holdShape && !a.shape && strokeLength(a.p) * S.cam.z > 45) {
+      const r = recognize(a.p);
+      if (!r) return;
+      a.shape = { kind: r.kind, from: r.verts[0], p: vertsToPoints(r.verts, a.size / 2) };
+      navigator.vibrate?.(8);
+      redrawLive();
+    }
+  }, a.far < 5 ? 480 : 420);
+}
+
+/* ================= 펜 ================= */
+export const pen = { contact: false, override: null, upAt: -1e9, hoverAt: -1e9 };
+let btn = null, btnIgnore = false;
+
+function onPen(e) {
+  const end = e.type === 'pointerup' || e.type === 'pointercancel';
+  const touching = !end && (!!(e.buttons & 33) || (e.pressure > 0 && e.buttons !== 0));
+  const side = !!(e.buttons & 2);
+  const override = e.buttons & 32 ? 'eraser' : side ? cfg.sideButton : null;
+  if (!cfg.penSeen) {
+    setCfg({ penSeen: true });
+    if (cfg.finger === 'auto') emit('toast', '펜을 감지했어요. 이제 손가락은 이동과 확대만 합니다.');
+  }
+  if (touching && !pen.contact) {
+    pen.contact = true; pen.override = override; btn = null;
+    rejectTouches();
+    if (radial.isOpen()) { radial.move(...pos(e)); return; }
+    start(e, override);
+  } else if (touching) {
+    if (radial.isOpen()) { radial.move(...pos(e)); return; }
+    // 획 도중 버튼을 누르거나 떼면 그 자리에서 도구가 바뀐다
+    if (override !== pen.override && S.action && !S.action.sel) { finish(); pen.override = override; start(e, override); }
+    else move(e);
+  } else if (pen.contact) {
+    pen.contact = false; pen.upAt = now(); btnIgnore = side;
+    if (radial.isOpen()) radial.release(...pos(e));
+    else if (e.type === 'pointercancel' && S.action?.far < 5) cancel();
+    else finish(e);
+  } else {
+    if (!side) {
+      if (btn && now() - btn < 500 && e.type !== 'pointercancel') buttonClick(e);
+      btn = null; btnIgnore = false;
+    } else if (!btn && !btnIgnore) btn = now();
+    if (e.type === 'pointermove') hover(e, override);
+  }
+}
+function buttonClick(e) {
+  btn = null;
+  cfg.buttonClick === 'radial' ? radial.open(...pos(e)) : run(cfg.buttonClick);
+}
+function hover(e, override) {
+  const [x, y] = pos(e), t = override || S.tool;
+  if (e.pointerType === 'pen') pen.hoverAt = now();
+  S.cursor = t === 'eraser' ? { x, y, r: cfg.eraserSize }
+    : t === 'lasso' ? null
+      : { x, y, r: (t === 'hl' ? cfg.hlSize : cfg.size) * S.cam.z / 2, color: t === 'hl' ? cfg.hlColor : cfg.color };
+  redrawLive();
+}
+
+/* ================= 손가락 ================= */
+const touches = new Map(), rejected = new Set();
+let g = null, drawId = null, glide = 0, tapAt = null;
+const fingerDraws = () => cfg.finger === 'on' || (cfg.finger === 'auto' && !cfg.penSeen);
+const isPalm = e => cfg.palm > 0 && Math.max(e.width || 0, e.height || 0) > cfg.palm;
+
+/** 펜이 닿으면 이미 올라온 손바닥 접촉을 모두 버리고, 밀린 화면을 되돌린다 */
+function rejectTouches() {
+  stopGlide();
+  if (drawId !== null) cancel();
+  if (g && now() - g.t0 < 900) setCam(g.cam0.x, g.cam0.y, g.cam0.z);
+  for (const id of touches.keys()) rejected.add(id);
+  touches.clear(); g = null; drawId = null; S.moving = false;
+}
+function anchor() {
+  const t = [...touches.values()].slice(0, 2);
+  if (!t.length) return;
+  const n = t.length;
+  g.a = { x: t.reduce((s, q) => s + q.x, 0) / n, y: t.reduce((s, q) => s + q.y, 0) / n, d: n > 1 ? dist(t[0].x, t[0].y, t[1].x, t[1].y) : 0, cam: { ...S.cam } };
+}
+function touchDown(e) {
+  if (pen.contact || now() - pen.upAt < 250 || isPalm(e)) return rejected.add(e.pointerId);
+  if (radial.isOpen()) radial.close();
+  stopGlide();
+  const [x, y] = pos(e);
+  if (drawId !== null) {
+    // 쓰는 도중 늦게 닿은 접촉은 손바닥, 거의 동시에 닿았으면 두 손가락 제스처
+    if (S.action && (now() - S.action.t0 > 300 || S.action.far > 30)) return rejected.add(e.pointerId);
+    cancel(); drawId = null;
+  }
+  touches.set(e.pointerId, { x, y, x0: x, y0: y });
+  if (fingerDraws() && touches.size === 1 && !g) { drawId = e.pointerId; start(e); return; }
+  g ??= { t0: now(), max: 0, moved: false, cam0: { ...S.cam }, vx: 0, vy: 0, vt: 0 };
+  g.max = Math.max(g.max, touches.size);
+  anchor();
+}
+function touchMove(e) {
+  const t = touches.get(e.pointerId);
+  if (!t) return;
+  if (isPalm(e)) {
+    touches.delete(e.pointerId); rejected.add(e.pointerId);
+    if (drawId === e.pointerId) { cancel(); drawId = null; }
+    else if (g && !touches.size) { setCam(g.cam0.x, g.cam0.y, g.cam0.z); g = null; S.moving = false; redraw(); }
+    else if (g) anchor();
+    return;
+  }
+  const [x, y] = pos(e), px = t.x, py = t.y;
+  t.x = x; t.y = y;
+  if (drawId === e.pointerId) return radial.isOpen() ? radial.move(x, y) : move(e);
+  if (!g) return;
+  if (!g.moved) {
+    if (dist(x, y, t.x0, t.y0) < 9) return;
+    g.moved = true; S.moving = true; anchor(); return;
+  }
+  const l = [...touches.values()].slice(0, 2);
+  if (l.length === 1 && now() - pen.hoverAt < 200) return anchor(); // 펜이 떠 있는 동안의 한 점 접촉은 손바닥일 가능성이 높다
+  const mx = l.reduce((s, q) => s + q.x, 0) / l.length, my = l.reduce((s, q) => s + q.y, 0) / l.length;
+  const { a } = g, z = l.length > 1 && a.d > 10 ? clampZoom(a.cam.z * dist(l[0].x, l[0].y, l[1].x, l[1].y) / a.d) : a.cam.z, k = z / a.cam.z;
+  setCam(mx - (a.x - a.cam.x) * k, my - (a.y - a.cam.y) * k, z);
+  const dt = Math.max(1, now() - g.vt); g.vt = now();
+  g.vx += ((x - px) / dt - g.vx) * .35; g.vy += ((y - py) / dt - g.vy) * .35;
+}
+function touchUp(e) {
+  if (rejected.delete(e.pointerId) || !touches.delete(e.pointerId)) return;
+  if (drawId === e.pointerId) {
+    drawId = null;
+    if (radial.isOpen()) radial.release(...pos(e));
+    else e.type === 'pointercancel' ? cancel() : finish(e);
+    return;
+  }
+  if (!g) return;
+  if (touches.size) return anchor();
+  const q = g, [x, y] = pos(e);
+  g = null; S.moving = false; redraw();
+  if (e.type === 'pointercancel') return;
+  if (!q.moved && now() - q.t0 < 400) {
+    if (q.max === 1) {
+      const w = toWorld(x, y);
+      if (inAddStrip(...w)) addPage();
+      else if (tapAt && now() - tapAt.t < 320 && dist(x, y, tapAt.x, tapAt.y) < 30) {
+        tapAt = null;
+        zoomAt(x, y, Math.abs(S.cam.z - fitZoom()) < .02 ? fitZoom() * 2 : fitZoom());
+      } else tapAt = { t: now(), x, y };
+    } else if (cfg.fingerTaps && q.max === 2) { undo(); emit('toast', '실행 취소'); }
+    else if (cfg.fingerTaps && q.max === 3) { redo(); emit('toast', '다시 실행'); }
+  } else if (q.max === 1 && now() - q.vt < 60 && Math.hypot(q.vx, q.vy) > .25) startGlide(q.vx, q.vy);
+}
+function startGlide(vx, vy) {
+  let t = now();
+  S.moving = true;
+  const tick = () => {
+    const n = now(), dt = Math.min(40, n - t); t = n;
+    const k = Math.exp(-dt / 320); vx *= k; vy *= k;
+    setCam(S.cam.x + vx * dt, S.cam.y + vy * dt);
+    if (Math.hypot(vx, vy) > .02) glide = requestAnimationFrame(tick); else stopGlide();
+  };
+  glide = requestAnimationFrame(tick);
+}
+function stopGlide() { if (glide) { cancelAnimationFrame(glide); glide = 0; S.moving = false; redraw(); } }
+
+/* ================= 마우스 ================= */
+let drag = null, space = false;
+function onMouse(e) {
+  const [x, y] = pos(e);
+  if (e.type === 'pointerdown') {
+    if (radial.isOpen()) return radial.close();
+    if (e.button === 1 || space) { drag = { x, y, cam: { ...S.cam } }; S.moving = true; }
+    else start(e, e.button === 2 ? 'eraser' : null);
+  } else if (e.type === 'pointermove') {
+    if (drag) setCam(drag.cam.x + x - drag.x, drag.cam.y + y - drag.y);
+    else if (radial.isOpen()) radial.move(x, y);
+    else if (S.action) move(e); else hover(e);
+  } else if (drag) { drag = null; S.moving = false; redraw(); }
+  else if (radial.isOpen()) radial.release(x, y);
+  else finish(e);
+}
+
+/* ================= 이벤트 연결 ================= */
+export function initInput() {
+  const route = e => {
+    if (!S.note) return;
+    if (e.type === 'pointerdown') {
+      rect = live.getBoundingClientRect();
+      document.activeElement?.blur?.();
+      try { live.setPointerCapture(e.pointerId); } catch { /* 이미 끝난 포인터 */ }
+      e.preventDefault();
+    }
+    if (e.pointerType === 'pen') onPen(e);
+    else if (e.pointerType !== 'touch') onMouse(e);
+    else if (e.type === 'pointerdown') touchDown(e);
+    else if (e.type === 'pointermove') touchMove(e);
+    else touchUp(e);
+  };
+  for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) live.addEventListener(t, route);
+  live.addEventListener('pointerleave', () => { if (!S.action) { S.cursor = null; redrawLive(); } });
+  // iPadOS: 손글씨 입력(Scribble)·돋보기·시스템 제스처가 필기를 가로채지 않게 한다
+  for (const t of ['touchstart', 'touchmove', 'touchend']) live.addEventListener(t, e => e.preventDefault(), { passive: false });
+  for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, e => e.preventDefault(), { passive: false });
+  document.getElementById('stage').addEventListener('contextmenu', e => e.preventDefault()); // S펜 버튼·길게 누르기
+  live.addEventListener('wheel', e => {
+    e.preventDefault();
+    const [x, y] = pos(e), u = e.deltaMode ? 24 : 1;
+    if (e.ctrlKey || e.metaKey) zoomAt(x, y, S.cam.z * Math.exp(-e.deltaY * u * .008));
+    else setCam(S.cam.x - (e.shiftKey ? e.deltaY : e.deltaX) * u, S.cam.y - (e.shiftKey ? 0 : e.deltaY) * u);
+  }, { passive: false });
+  // 쓰는 중 손바닥이 도구 막대를 눌러도 무시
+  let block = false;
+  document.addEventListener('pointerdown', e => { block = e.pointerType === 'touch' && pen.contact; }, true);
+  document.addEventListener('click', e => { if (block) { e.preventDefault(); e.stopPropagation(); block = false; } }, true);
+  addEventListener('keydown', e => {
+    if (!S.note || document.querySelector('dialog[open]') || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    const act = mod ? { z: () => e.shiftKey ? redo() : undo(), y: redo, c: () => emit('cmd', 'copy'), x: () => emit('cmd', 'cut'), v: () => emit('cmd', 'paste'), d: () => emit('cmd', 'dup') }[k]
+      : { p: () => setTool('pen'), h: () => setTool('hl'), e: () => setTool('eraser'), l: () => setTool('lasso'), delete: () => emit('cmd', 'del'), backspace: () => emit('cmd', 'del'),
+        pagedown: () => goPage(Math.min(S.pages.length - 1, currentPage() + 1)), pageup: () => goPage(Math.max(0, currentPage() - 1)),
+        escape: () => { radial.close(); cancel(); select(null, []); }, ' ': () => { space = true; } }[k];
+    if (act) { e.preventDefault(); act(); }
+  });
+  addEventListener('keyup', e => { if (e.key === ' ') space = false; });
+  addEventListener('blur', () => { space = false; });
+}

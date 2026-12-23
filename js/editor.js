@@ -1,0 +1,275 @@
+// 편집 상태, 화면 렌더링, 실행 취소, 자동 저장
+import { PW, PH, GAP, drawPage, drawObj, drawStroke, bbox, unionBox, buildPath, pageCanvas, setOnImage } from './render.js';
+import { saveNote, uid, cfg } from './store.js';
+
+export const ADD_H = 96; // 마지막 장 아래 "페이지 추가" 영역 높이
+export const bus = new EventTarget();
+export const emit = (n, detail) => bus.dispatchEvent(new CustomEvent(n, { detail }));
+export const on = (n, f) => bus.addEventListener(n, e => f(e.detail));
+
+// pages 와 그 안의 객체는 불변으로 다룬다. 그래서 실행 취소는 이전 배열을 되돌리는 것으로 끝난다.
+export const S = {
+  note: null, pages: [], cam: { x: 0, y: 0, z: 1 }, tool: 'pen', prevDraw: 'pen', lastTool: 'pen',
+  sel: null, action: null, cursor: null, undo: [], redo: [], clip: null, moving: false,
+};
+
+const $ = id => document.getElementById(id);
+const base = $('base'), live = $('live'), stage = $('stage');
+const bc = base.getContext('2d', { alpha: false }), lc = live.getContext('2d');
+let W = 1, H = 1, dpr = 1, dBase = false, dLive = false, raf = 0;
+
+/* ---------- 좌표 ---------- */
+export const view = () => ({ W, H });
+export const topOf = i => i * (PH + GAP);
+export const toWorld = (x, y) => [(x - S.cam.x) / S.cam.z, (y - S.cam.y) / S.cam.z];
+export const pageIndex = id => S.pages.findIndex(p => p.id === id);
+export function pageAt(wx, wy) {
+  const i = Math.floor(wy / (PH + GAP));
+  return S.pages[i] && wx >= 0 && wx <= PW && wy - topOf(i) <= PH ? i : -1;
+}
+export const currentPage = () => Math.max(0, Math.min(S.pages.length - 1, Math.floor(toWorld(0, H * .45)[1] / (PH + GAP))));
+export const inAddStrip = (wx, wy) => wx >= 0 && wx <= PW && wy >= topOf(S.pages.length) - GAP / 2 && wy <= topOf(S.pages.length) + ADD_H;
+
+export function setCam(x, y, z = S.cam.z) {
+  const M = 12, total = topOf(S.pages.length) + ADD_H;
+  const cw = PW * z, ch = total * z;
+  S.cam = {
+    z,
+    x: cw + M * 2 <= W ? (W - cw) / 2 : Math.min(M, Math.max(W - cw - M, x)),
+    y: ch + M * 2 <= H ? M : Math.min(M, Math.max(H - ch - M, y)),
+  };
+  redraw();
+}
+export const minZoom = () => Math.min(.35, fitZoom());
+export const clampZoom = z => Math.max(minZoom(), Math.min(10, z));
+export const fitZoom = () => Math.min((W - 24) / PW, 1.7);
+export function zoomAt(x, y, z) {
+  z = clampZoom(z);
+  const k = z / S.cam.z;
+  setCam(x - (x - S.cam.x) * k, y - (y - S.cam.y) * k, z);
+}
+export const goPage = i => setCam(S.cam.x, 12 - topOf(i) * S.cam.z);
+
+/* ---------- 렌더링 ---------- */
+export function redraw() { dBase = dLive = true; raf ||= requestAnimationFrame(frame); }
+export function redrawLive() { dLive = true; raf ||= requestAnimationFrame(frame); }
+setOnImage(redraw);
+
+const desk = () => getComputedStyle(document.documentElement).getPropertyValue('--desk').trim() || '#dfe6ee';
+let deskColor = desk();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { deskColor = desk(); redraw(); });
+
+const pageTf = (ctx, i) => ctx.setTransform(dpr * S.cam.z, 0, 0, dpr * S.cam.z, dpr * S.cam.x, dpr * (S.cam.y + topOf(i) * S.cam.z));
+
+const snap = document.createElement('canvas');
+let snapCam = null, cost = 0, lastFull = 0;
+function drawBase() {
+  const now = performance.now();
+  // 내용이 많아 느려지면 이동 중에는 직전 화면을 옮겨 그리고, 틈틈이 선명하게 다시 그린다
+  if (S.moving && cost > 11 && now - lastFull < 160 && snapCam) {
+    const k = S.cam.z / snapCam.z;
+    bc.setTransform(1, 0, 0, 1, 0, 0);
+    bc.fillStyle = deskColor; bc.fillRect(0, 0, base.width, base.height);
+    bc.drawImage(snap, dpr * (S.cam.x - snapCam.x * k), dpr * (S.cam.y - snapCam.y * k), snap.width * k, snap.height * k);
+    return;
+  }
+  bc.setTransform(1, 0, 0, 1, 0, 0);
+  bc.fillStyle = deskColor; bc.fillRect(0, 0, base.width, base.height);
+  const [x0, y0] = toWorld(0, 0), [x1, y1] = toWorld(W, H);
+  const skip = S.action?.sel && S.sel ? new Set(S.sel.objs) : null;
+  S.pages.forEach((p, i) => {
+    const t = topOf(i);
+    if (t > y1 || t + PH < y0) return;
+    pageTf(bc, i);
+    drawPage(bc, p, [x0, y0 - t, x1, y1 - t], skip);
+  });
+  const t = topOf(S.pages.length);
+  if (t < y1) {
+    pageTf(bc, S.pages.length);
+    bc.strokeStyle = bc.fillStyle = '#6d8097'; bc.lineWidth = 1.5; bc.setLineDash([7, 6]);
+    bc.strokeRect(1, 1, PW - 2, ADD_H - 14); bc.setLineDash([]);
+    bc.font = '600 18px system-ui, sans-serif'; bc.textAlign = 'center'; bc.textBaseline = 'middle';
+    bc.fillText('+ 눌러서 페이지 추가', PW / 2, (ADD_H - 14) / 2);
+  }
+  lastFull = performance.now(); cost = lastFull - now;
+  if (S.moving && cost > 11) {
+    if (snap.width !== base.width || snap.height !== base.height) { snap.width = base.width; snap.height = base.height; }
+    snap.getContext('2d').drawImage(base, 0, 0);
+    snapCam = { ...S.cam };
+  } else snapCam = null;
+}
+
+function drawLive() {
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.clearRect(0, 0, live.width, live.height);
+  const a = S.action, z = S.cam.z;
+  if (a?.kind === 'ink') {
+    pageTf(lc, a.page); lc.save(); lc.beginPath(); lc.rect(0, 0, PW, PH); lc.clip();
+    lc.fillStyle = a.c; lc.globalAlpha = a.k === 'hl' ? .45 : a.k === 'pencil' ? .72 : 1;
+    lc.fill(a.shape ? buildPath(a.shape.p, true) : buildPath([...a.p, ...a.pred]));
+    lc.restore();
+  }
+  if (a?.kind === 'lasso' && a.poly.length > 1) {
+    pageTf(lc, a.page); lc.strokeStyle = '#1f4e9e'; lc.fillStyle = 'rgba(31,78,158,.08)'; lc.lineWidth = 1.6 / z; lc.setLineDash([6 / z, 4 / z]);
+    lc.beginPath(); a.poly.forEach(([x, y]) => lc.lineTo(x, y)); lc.fill(); lc.stroke(); lc.setLineDash([]);
+  }
+  const s = S.sel;
+  if (s) {
+    const i = pageIndex(s.page);
+    pageTf(lc, i);
+    if (a?.sel) { lc.save(); lc.transform(a.s, 0, 0, a.s, a.tx, a.ty); s.objs.forEach(o => drawObj(lc, o)); lc.restore(); }
+    const b = selBox();
+    lc.strokeStyle = '#1f4e9e'; lc.lineWidth = 1.4 / z; lc.setLineDash([5 / z, 4 / z]); lc.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]); lc.setLineDash([]);
+    lc.fillStyle = '#fff'; lc.beginPath(); lc.arc(b[2], b[3], 7 / z, 0, 7); lc.fill(); lc.stroke();
+  }
+  const c = S.cursor;
+  if (c && !(a?.kind === 'ink')) {
+    lc.setTransform(dpr, 0, 0, dpr, 0, 0); lc.beginPath();
+    lc.arc(c.x, c.y, Math.max(1.5, c.r), 0, 7);
+    if (c.color) { lc.globalAlpha = .55; lc.fillStyle = c.color; lc.fill(); lc.globalAlpha = 1; }
+    else { lc.fillStyle = 'rgba(255,255,255,.4)'; lc.fill(); lc.strokeStyle = '#55657a'; lc.lineWidth = 1; lc.stroke(); }
+  }
+}
+function frame() {
+  raf = 0;
+  if (!S.note) return;
+  if (dBase) { dBase = false; drawBase(); emit('view'); }
+  if (dLive) { dLive = false; drawLive(); }
+}
+new ResizeObserver(() => {
+  const r = stage.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const refit = Math.abs(S.cam.z - fitZoom()) < .001, [, wy] = toWorld(0, 0);
+  W = r.width; H = r.height; dpr = Math.min(3, devicePixelRatio || 1);
+  for (const c of [base, live]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  if (!S.note) return;
+  const z = refit ? fitZoom() : S.cam.z;
+  setCam(S.cam.x, -wy * z, z);
+  cancelAnimationFrame(raf); frame(); // 크기를 바꾸면 캔버스가 비므로 바로 채운다
+}).observe(stage);
+
+/* ---------- 선택 ---------- */
+export function selBox() {
+  const b = unionBox(S.sel.objs), a = S.action, P = 6;
+  const q = [b[0] - P, b[1] - P, b[2] + P, b[3] + P];
+  return a?.sel ? [q[0] * a.s + a.tx, q[1] * a.s + a.ty, q[2] * a.s + a.tx, q[3] * a.s + a.ty] : q;
+}
+export function select(page, objs) { S.sel = objs.length ? { page, objs } : null; redrawLive(); emit('sel'); }
+export const transform = (o, s, tx, ty) => o.t === 's'
+  ? { ...o, p: o.p.map((v, i) => i % 3 === 0 ? v * s + tx : i % 3 === 1 ? v * s + ty : v * s) }
+  : { ...o, x: o.x * s + tx, y: o.y * s + ty, w: o.w * s, h: o.h * s };
+
+/** 선택된 객체를 fn 결과(객체/null)로 바꿔 넣는다 */
+export function mapSel(fn) {
+  if (!S.sel) return;
+  const { page, objs } = S.sel, m = new Map(objs.map(o => [o, fn(o)]));
+  commit(withPage(page, p => p.objs.flatMap(o => m.has(o) ? m.get(o) ?? [] : [o])));
+  select(page, [...m.values()].filter(Boolean));
+}
+export function addObjs(page, objs) {
+  // 그래프·사진은 불투명하므로 필기 아래에 깔고, 나머지는 맨 위에 올린다
+  const under = o => o.t === 'g' || o.t === 'i';
+  commit(withPage(page, p => {
+    const at = p.objs.reduce((n, o, i) => under(o) ? i + 1 : n, 0);
+    return [...p.objs.slice(0, at), ...objs.filter(under), ...p.objs.slice(at), ...objs.filter(o => !under(o))];
+  }));
+  setTool('lasso'); select(page, objs);
+}
+export function paste() {
+  if (!S.clip) return;
+  const i = currentPage(), b = unionBox(S.clip), [cx, cy] = viewCenter(i);
+  addObjs(S.pages[i].id, S.clip.map(o => transform(o, 1, cx - (b[0] + b[2]) / 2, cy - (b[1] + b[3]) / 2)));
+}
+export function viewCenter(i) {
+  const [x, y] = toWorld(W / 2, H * .4);
+  return [Math.max(120, Math.min(PW - 120, x)), Math.max(80, Math.min(PH - 80, y - topOf(i)))];
+}
+
+/* ---------- 도구 ---------- */
+export function setTool(t) {
+  if (t !== S.tool) S.lastTool = S.tool;
+  if (t === 'pen' || t === 'hl') S.prevDraw = t;
+  S.tool = t; S.cursor = null;
+  if (t !== 'lasso') select(null, []);
+  redrawLive(); emit('tool');
+}
+export function run(cmd) {
+  if (cmd === 'toggleEraser') { setTool(S.tool === 'eraser' ? S.prevDraw : 'eraser'); emit('toast', S.tool === 'eraser' ? '지우개' : S.tool === 'hl' ? '형광펜' : '펜'); }
+  else if (cmd === 'lastTool') setTool(S.lastTool);
+  else if (cmd === 'undo') undo();
+  else if (cmd === 'redo') redo();
+}
+
+/* ---------- 변경·실행 취소 ---------- */
+export const withPage = (id, fn, pages = S.pages) => pages.map(p => p.id === id ? { ...p, objs: fn(p) } : p);
+export function commit(pages, before = S.pages, render = true) {
+  S.undo.push(before);
+  if (S.undo.length > 300) S.undo.shift();
+  S.redo = []; S.pages = pages;
+  touch(render);
+}
+function touch(render = true) {
+  dirty = true;
+  if (render) setCam(S.cam.x, S.cam.y);
+  clearTimeout(timer); timer = setTimeout(flush, 500);
+  emit('change');
+}
+function step(from, to) {
+  if (S.action || !from.length) return;
+  to.push(S.pages); S.pages = from.pop();
+  select(null, []); touch();
+}
+export const undo = () => step(S.undo, S.redo);
+export const redo = () => step(S.redo, S.undo);
+
+export function commitStroke(i, o) {
+  const id = S.pages[i].id;
+  commit(withPage(id, p => [...p.objs, o]), S.pages, false);
+  if (dBase) return; // 어차피 곧 전체를 다시 그린다
+  pageTf(bc, i); bc.save(); bc.beginPath(); bc.rect(0, 0, PW, PH); bc.clip(); drawStroke(bc, o); bc.restore();
+}
+export const newPage = (paper = cfg.paper) => ({ id: uid(), paper, objs: [] });
+export function addPage(at = S.pages.length) {
+  const paper = S.pages[Math.max(0, at - 1)]?.paper;
+  commit([...S.pages.slice(0, at), newPage(paper), ...S.pages.slice(at)]);
+  goPage(at);
+}
+
+/* ---------- 저장 ---------- */
+let dirty = false, timer = 0, chain = Promise.resolve(), stored = [], thumbOf = null;
+export function renameNote(title) { S.note.title = title; touch(false); }
+export function flush() {
+  clearTimeout(timer);
+  const note = S.note;
+  if (!note || !dirty) return chain;
+  dirty = false;
+  const cur = S.pages, prev = new Set(stored), ids = new Set(cur.map(p => p.id));
+  const changed = cur.filter(p => !prev.has(p)), removed = (note.order || []).filter(id => !ids.has(id));
+  stored = cur;
+  Object.assign(note, { order: cur.map(p => p.id), updated: Date.now() });
+  const meta = { ...note };
+  return chain = chain.then(() => saveNote(meta, changed, removed)).then(
+    () => { if (!dirty) emit('save', '저장됨'); },
+    e => {
+      console.error(e);
+      if (S.note === note) { stored = []; dirty = true; }
+      emit('save', '저장 실패');
+      emit('toast', e?.name === 'QuotaExceededError' ? '기기 저장 공간이 부족해 저장하지 못했어요. 백업을 내보내 주세요.' : '저장하지 못했어요. 백업을 내보내 주세요.');
+    });
+}
+export async function makeThumb(page) {
+  return (await pageCanvas(page, .4)).toDataURL('image/jpeg', .8);
+}
+export function openNote(note, pages) {
+  Object.assign(S, { note, pages, undo: [], redo: [], sel: null, action: null, cursor: null });
+  stored = pages; thumbOf = pages[0]; dirty = false;
+  const r = stage.getBoundingClientRect(); W = r.width; H = r.height;
+  setCam(0, 12, fitZoom());
+}
+export async function closeNote() {
+  if (S.pages[0] !== thumbOf) {
+    try { S.note.thumb = await makeThumb(S.pages[0]); dirty = true; } catch (e) { console.error(e); }
+  }
+  await flush();
+  S.note = null; S.pages = []; S.undo = []; S.redo = []; S.sel = null; S.action = null;
+}
