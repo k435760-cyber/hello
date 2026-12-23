@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>모눈 — 수학 필기 노트</title>
-<meta name="description" content="펜으로 쓰는 수학 전용 노트. 오프라인에서도 동작합니다.">
-<meta name="theme-color" content="#dfe6ee">
+<title>모눈</title>
+<meta name="description" content="수학 필기 노트">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1c" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="모눈">
@@ -18,10 +19,6 @@
 <svg hidden>
   <defs>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
-    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1.2-4.6L16.6 4a2 2 0 012.8 0l.6.6a2 2 0 010 2.8L8.6 18.8 4 20zM14.5 6.2l3.3 3.3"/></symbol>
-    <symbol id="i-hl" viewBox="0 0 24 24"><path d="M9 14l-2.5 2.5L9 19l2.5-2M9 14l8-9.5 3.5 3.5-9 8.5L9 14zM3 21h11"/></symbol>
-    <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M8.5 19.5L3.7 14.7a1.5 1.5 0 010-2.1l8.3-8.3a1.5 1.5 0 012.1 0l5.6 5.6a1.5 1.5 0 010 2.1l-7.5 7.5H8.5zM8 8.5l7.5 7.5M12 19.5h8.5"/></symbol>
-    <symbol id="i-lasso" viewBox="0 0 24 24"><path d="M8 17c-3-.8-5-2.7-5-5.5C3 7.4 7 5 12 5s9 2.4 9 6-4 6-9 6c-.7 0-1.4 0-2-.1" stroke-dasharray="3 2.4"/><circle cx="8.5" cy="17.5" r="1.8"/><path d="M8 19.3c.2 1.2-.4 2-1.5 2.7"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-4"/></symbol>
     <symbol id="i-redo" viewBox="0 0 24 24"><path d="M16 5l4 4-4 4M20 9H10a5.5 5.5 0 000 11h4"/></symbol>
     <symbol id="i-pages" viewBox="0 0 24 24"><rect x="4" y="3" width="12" height="15" rx="1.5"/><path d="M8 21h10.5a1.5 1.5 0 001.5-1.5V7"/></symbol>
@@ -36,55 +33,66 @@
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1.2-4.600L17 3.600l3.4 3.400L8.6 18.800z"/></symbol>
+    <symbol id="i-hl" viewBox="0 0 24 24"><path d="M9 13l8-9 3.5 3.5-9 8zM9 13l-2.5 3 1.5 1.5 3.5-2M3 21h12"/></symbol>
+    <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M8.5 19.500l-5-5 11-11 6 6-10 10zM8 9l7 7M12 19.500h8"/></symbol>
+    <symbol id="i-lasso" viewBox="0 0 24 24"><ellipse cx="12" cy="10" rx="9" ry="6" stroke-dasharray="3 2.4"/><path d="M8 16c.5 2-.5 4-2.5 5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 5.500v.01M12 12v.01M12 18.500v.01" stroke-width="2.6"/></symbol>
+    <symbol id="t-pen" viewBox="0 0 26 46"><path class="tip" d="M13 1l3.2 9H9.800z"/><path class="b2" d="M9.8 10h6.400l2.8 9H7z"/><path class="b1" d="M7 19h12v27H7z"/><path class="b3" d="M7 24h12v2H7z"/></symbol>
+    <symbol id="t-hl" viewBox="0 0 26 46"><path class="tip" d="M9.5 6l7-4v9h-7z"/><path class="b2" d="M8.5 11h9l2.5 7H6z"/><path class="b1" d="M5 18h16v28H5z"/><path class="tip" d="M5 24h16v5H5z"/></symbol>
+    <symbol id="t-eraser" viewBox="0 0 26 46"><path class="rub" d="M5 7a4 4 0 014-4h8a4 4 0 014 4v13H5z"/><path class="b1" d="M4 18h18v28H4z"/><path class="b3" d="M4 23h18v2H4zM4 28h18v2H4z"/></symbol>
+    <symbol id="t-lasso" viewBox="0 0 26 46"><ellipse class="loop" cx="13" cy="13" rx="10.5" ry="9.5"/><path class="loop" d="M13 22.500c-2 6 3 9 0 23.5" stroke-dasharray="none"/></symbol>
   </defs>
 </svg>
 
 <main id="home">
   <header>
     <h1>모눈</h1>
-    <input id="search" type="search" placeholder="노트 이름 검색" aria-label="노트 이름 검색">
     <button class="ico" id="homeGear" aria-label="설정"><svg><use href="#i-gear"/></svg></button>
   </header>
+  <div class="bar2">
+    <input id="search" type="search" placeholder="검색" aria-label="노트 이름 검색">
+    <button class="txt primary" id="newNote">새 노트</button>
+  </div>
   <div id="grid"></div>
   <p id="homeMsg" role="status"></p>
 </main>
 
 <section id="editor" hidden>
-  <header id="bar">
-    <div class="row">
-      <button class="ico" id="back" aria-label="노트 목록"><svg><use href="#i-back"/></svg></button>
-      <input id="title" aria-label="노트 이름" autocomplete="off" maxlength="80">
-      <span id="saveState" role="status"></span>
-      <button class="ico" id="undo" aria-label="실행 취소"><svg><use href="#i-undo"/></svg></button>
-      <button class="ico" id="redo" aria-label="다시 실행"><svg><use href="#i-redo"/></svg></button>
-      <button class="ico" id="pagesBtn" aria-label="페이지"><svg><use href="#i-pages"/></svg></button>
-      <button class="ico" id="shareBtn" aria-label="내보내기"><svg><use href="#i-share"/></svg></button>
-      <button class="ico" id="gear" aria-label="설정"><svg><use href="#i-gear"/></svg></button>
+  <div id="left">
+    <button class="ico" id="back" aria-label="노트 목록"><svg><use href="#i-back"/></svg></button>
+    <input id="title" aria-label="노트 이름" autocomplete="off" maxlength="80">
+  </div>
+  <div id="mid">
+    <div id="tools" role="group" aria-label="도구">
+      <button data-tool="pen" aria-label="펜"><svg><use href="#t-pen"/></svg></button>
+      <button data-tool="hl" aria-label="형광펜"><svg><use href="#t-hl"/></svg></button>
+      <button data-tool="eraser" aria-label="지우개"><svg><use href="#t-eraser"/></svg></button>
+      <button data-tool="lasso" aria-label="올가미"><svg><use href="#t-lasso"/></svg></button>
     </div>
-    <div class="row tools">
-      <div class="seg" id="tools" role="group" aria-label="도구">
-        <button class="ico" data-tool="pen" aria-label="펜"><svg><use href="#i-pen"/></svg></button>
-        <button class="ico" data-tool="hl" aria-label="형광펜"><svg><use href="#i-hl"/></svg></button>
-        <button class="ico" data-tool="eraser" aria-label="지우개"><svg><use href="#i-eraser"/></svg></button>
-        <button class="ico" data-tool="lasso" aria-label="올가미"><svg><use href="#i-lasso"/></svg></button>
-      </div>
-      <div id="opts"></div>
-      <div class="seg" id="insert" role="group" aria-label="삽입">
-        <button class="txt" data-insert="formula"><svg><use href="#i-formula"/></svg>수식</button>
-        <button class="txt" data-insert="graph"><svg><use href="#i-graph"/></svg>그래프</button>
-        <button class="txt" data-insert="image"><svg><use href="#i-image"/></svg>사진</button>
-      </div>
-    </div>
-  </header>
+    <div id="quick" role="group" aria-label="색"></div>
+    <button class="sw" id="now" aria-label="색과 굵기"><i></i></button>
+    <button class="ico" id="undo" aria-label="실행 취소"><svg><use href="#i-undo"/></svg></button>
+    <button class="ico" id="redo" aria-label="다시 실행"><svg><use href="#i-redo"/></svg></button>
+    <button class="ico" id="add" aria-label="넣기"><svg><use href="#i-plus"/></svg></button>
+  </div>
+  <div id="right">
+    <span id="saveState" role="status"></span>
+    <button class="ico" id="pagesBtn" aria-label="페이지"><svg><use href="#i-pages"/></svg></button>
+    <button class="ico" id="more" aria-label="더 보기"><svg><use href="#i-more"/></svg></button>
+  </div>
   <div id="stage">
     <canvas id="base"></canvas>
     <canvas id="live"></canvas>
+    <canvas id="ink"></canvas>
+    <canvas id="tail"></canvas>
     <div id="selbar" class="float" hidden></div>
     <div id="radial" hidden></div>
     <aside id="pages" hidden></aside>
   </div>
 </section>
 
+<div id="pop" hidden></div>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" hidden></div>
 <input type="file" id="pickImage" accept="image/*" hidden>

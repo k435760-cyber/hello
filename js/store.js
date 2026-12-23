@@ -37,8 +37,8 @@ export const deleteNote = note => tx((n, p) => { n.delete(note.id); for (const i
 const DEFAULTS = {
   finger: 'auto', penSeen: false, palm: 60, pressure: 1,
   sideButton: 'eraser', buttonClick: 'toggleEraser', doubleTap: 'toggleEraser',
-  longPress: true, holdShape: true, scratch: true, fingerTaps: true,
-  penKind: 'ball', color: '#1b2430', hlColor: '#ffd84d', size: 2.4, hlSize: 16, eraserSize: 14, eraserMode: 'stroke', paper: 'grid',
+  longPress: true, holdShape: true, fastInk: true, scratch: true, fingerTaps: true,
+  penKind: 'ball', color: '#1a1a1a', hlColor: '#ffd84d', size: 2.4, hlSize: 16, eraserSize: 14, eraserMode: 'stroke', paper: 'grid',
 };
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem('monun') || '{}'); } catch { /* 손상된 설정은 기본값으로 */ }

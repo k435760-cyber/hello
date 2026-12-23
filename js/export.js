@@ -57,6 +57,6 @@ export function parseBackup(text) {
   let d; try { d = JSON.parse(text); } catch { /* 아래에서 처리 */ }
   const ok = d?.app === 'monun' && Array.isArray(d.notes) && d.notes.every(n => str(n.title) && Array.isArray(n.pages) && n.pages.length
     && n.pages.every(p => str(p.paper) && Array.isArray(p.objs) && p.objs.every(validObj)));
-  if (!ok) throw new Error('모눈 백업 파일이 아니거나 손상됐어요');
+  if (!ok) throw new Error('모눈 백업 파일이 아니거나 손상됐습니다');
   return d.notes;
 }

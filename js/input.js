@@ -1,6 +1,6 @@
 // 펜·손가락·마우스 입력. 펜은 쓰고, 손가락은 이동/확대하고, 손바닥은 무시한다.
 import { S, toWorld, topOf, pageAt, pageIndex, inAddStrip, setCam, zoomAt, clampZoom, fitZoom, redraw, redrawLive, setTool, run, undo, redo,
-  commit, commitStroke, withPage, addPage, select, selBox, transform, emit, currentPage, goPage } from './editor.js';
+  commit, commitStroke, inkStart, inkDraw, inkShape, inkEnd, withPage, addPage, select, selBox, transform, emit, currentPage, goPage } from './editor.js';
 import { dist, hitStroke, cutStroke, isScratch, strokeLength, bounds, segDist, inPoly, recognize, lineVerts, vertsToPoints } from './geom.js';
 import { bbox, PW, PH } from './render.js';
 import { cfg, setCfg } from './store.js';
@@ -22,14 +22,25 @@ function radius(e, a, dir) {
   if (a.k === 'nib') f *= .4 + 1.1 * Math.abs(Math.sin(dir - (e.twist ? e.twist * Math.PI / 180 : -Math.PI / 4))); // 배럴롤을 주는 기기면 펜촉 각도로 쓴다
   return a.size / 2 * f;
 }
-function addPoint(a, e, out, last) {
-  const [wx, wy] = toWorld(...pos(e)), y = wy - topOf(a.page);
-  const [lx, ly, lr] = last;
+function addPoint(a, e) {
+  const [wx, wy] = toWorld(...pos(e)), y = wy - topOf(a.page), t = e.timeStamp;
+  const [lx, ly, lr] = a.last;
+  // 펜 속도(페이지 단위/ms). 화면에 나올 때쯤의 펜촉 위치를 미리 그리는 데 쓴다
+  const dt = t - a.rt;
+  if (dt > 0) {
+    const q = Math.min(1, dt / 12);
+    a.vx += ((wx - a.rx) / dt - a.vx) * q; a.vy += ((y - a.ry) / dt - a.vy) * q; a.rt = t; a.rx = wx; a.ry = y;
+  } else if (!dt) { a.rx = wx; a.ry = y; }
   const nx = lx + (wx - lx) * .62, ny = ly + (y - ly) * .62;
-  if (dist(nx, ny, lx, ly) < .35 / S.cam.z) return last;
+  if (dist(nx, ny, lx, ly) < .35 / S.cam.z) return;
   const r = lr + (radius(e, a, Math.atan2(y - ly, wx - lx)) - lr) * .4;
-  out.push(nx, ny, r);
-  return [nx, ny, r];
+  a.p.push(nx, ny, r);
+  a.last = [nx, ny, r];
+}
+/** 보정 때문에 뒤처진 만큼 실제 펜촉까지 잇고, 화면 지연만큼 살짝 앞질러 그린다 */
+function tip(a) {
+  const r = a.last[2], v = Math.hypot(a.vx, a.vy), ms = cfg.fastInk ? 10 : 18, k = v ? Math.min(v * ms, 22 / S.cam.z) / v : 0;
+  return [a.rx, a.ry, r, a.rx + a.vx * k, a.ry + a.vy * k, r];
 }
 const eraserR = () => cfg.eraserSize / S.cam.z;
 
@@ -41,9 +52,10 @@ function start(e, override) {
   const common = { page: i, id, x0: x, y0: y, x, y, t0: now(), type: e.pointerType, before: S.pages, tool, far: 0 };
   if (tool === 'pen' || tool === 'hl') {
     const k = tool === 'hl' ? 'hl' : cfg.penKind;
-    const a = S.action = { ...common, kind: 'ink', k, c: k === 'hl' ? cfg.hlColor : cfg.color, size: k === 'hl' ? cfg.hlSize : cfg.size, p: [], pred: [] };
+    const a = S.action = { ...common, kind: 'ink', k, c: k === 'hl' ? cfg.hlColor : cfg.color, size: k === 'hl' ? cfg.hlSize : cfg.size, p: [], pid: e.pointerId, rx: wx, ry: py, rt: e.timeStamp, vx: 0, vy: 0 };
     a.last = [wx, py, radius(e, a, 0)];
     a.p.push(...a.last);
+    inkStart(a); inkDraw(a);
   } else if (tool === 'eraser') {
     S.action = { ...common, kind: 'erase', wx, wy: py };
     erase(wx, py);
@@ -64,7 +76,7 @@ function start(e, override) {
 
 function move(e) {
   const a = S.action;
-  if (!a) return;
+  if (!a || (a.raw && e.type === 'pointermove')) return; // 이미 pointerrawupdate 로 그렸다
   const [x, y] = pos(e);
   a.x = x; a.y = y; a.far = Math.max(a.far, dist(x, y, a.x0, a.y0));
   if (dist(x, y, a.hx, a.hy) > 4) armHold();
@@ -75,13 +87,13 @@ function move(e) {
       if (a.shape.kind === 'line') {
         const [wx, wy] = toWorld(x, y);
         a.shape.p = vertsToPoints(lineVerts(...a.shape.from, wx, wy - topOf(a.page)), a.size / 2);
+        inkShape(a);
       }
     } else {
-      for (const c of evs) a.last = addPoint(a, c, a.p, a.last);
-      a.pred = [];
-      let l = a.last;
-      for (const c of (e.getPredictedEvents?.() ?? []).slice(0, 3)) l = addPoint(a, c, a.pred, l);
+      for (const c of evs) addPoint(a, c);
+      inkDraw(a, tip(a));
     }
+    return;
   } else {
     for (const c of evs) {
       const [wx, w] = toWorld(...pos(c)), wy = w - topOf(a.page);
@@ -123,7 +135,7 @@ function finish(e) {
   clearTimeout(hold);
   if (!a) return;
   S.action = null;
-  if (a.kind === 'ink') endInk(a, e);
+  if (a.kind === 'ink') { endInk(a, e); inkEnd(); }
   else if (a.kind === 'erase') {
     const after = S.pages;
     if (after !== a.before) { S.pages = a.before; commit(after); }
@@ -193,6 +205,7 @@ export function cancel() {
   const a = S.action;
   if (!a) return;
   S.action = null;
+  if (a.kind === 'ink') inkEnd(true);
   if (a.kind === 'erase') S.pages = a.before;
   S.cursor = null;
   redraw(); emit('sel');
@@ -214,7 +227,7 @@ function armHold() {
       if (!r) return;
       a.shape = { kind: r.kind, from: r.verts[0], p: vertsToPoints(r.verts, a.size / 2) };
       navigator.vibrate?.(8);
-      redrawLive();
+      inkShape(a);
     }
   }, a.far < 5 ? 480 : 420);
 }
@@ -230,7 +243,7 @@ function onPen(e) {
   const override = e.buttons & 32 ? 'eraser' : side ? cfg.sideButton : null;
   if (!cfg.penSeen) {
     setCfg({ penSeen: true });
-    if (cfg.finger === 'auto') emit('toast', '펜을 감지했어요. 이제 손가락은 이동과 확대만 합니다.');
+    if (cfg.finger === 'auto') emit('toast', '이제 손가락은 이동 전용');
   }
   if (touching && !pen.contact) {
     pen.contact = true; pen.override = override; btn = null;
@@ -402,6 +415,14 @@ export function initInput() {
     else touchUp(e);
   };
   for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) live.addEventListener(t, route);
+  // 화면 주사율에 맞춰 묶이지 않은 원본 입력. 지원하면 필기는 이걸로 바로 그린다 (Android Chrome)
+  live.addEventListener('pointerrawupdate', e => {
+    const a = S.action;
+    if (a?.kind !== 'ink' || a.pid !== e.pointerId || radial.isOpen()) return;
+    if (e.pointerType === 'pen' && (!(e.buttons & 33 || e.pressure > 0) || (e.buttons & 32 ? 'eraser' : e.buttons & 2 ? cfg.sideButton : null) !== pen.override)) return;
+    a.raw = true;
+    move(e);
+  });
   live.addEventListener('pointerleave', () => { if (!S.action) { S.cursor = null; redrawLive(); } });
   // iPadOS: 손글씨 입력(Scribble)·돋보기·시스템 제스처가 필기를 가로채지 않게 한다
   for (const t of ['touchstart', 'touchmove', 'touchend']) live.addEventListener(t, e => e.preventDefault(), { passive: false });

@@ -37,7 +37,7 @@ export function compile(src) {
   const tk = tokenize(src);
   let i = 0, bar = false; // bar: 절댓값 안쪽이면 '|' 는 닫는 기호
   const at = t => tk[i]?.t === t;
-  const need = t => { if (!at(t)) throw new Error(t === ')' ? '괄호가 닫히지 않았어요' : `'${t}' 가 필요해요`); i++; };
+  const need = t => { if (!at(t)) throw new Error(t === ')' ? '괄호가 닫히지 않았습니다' : `'${t}' 가 필요합니다`); i++; };
   const startsAtom = () => at('num') || at('x') || at('fn') || at('(') || (at('|') && !bar);
 
   const inside = (close, isBar) => {
@@ -76,7 +76,7 @@ export function compile(src) {
   }
   function atom() {
     const k = tk[i++];
-    if (!k) throw new Error('식이 끝나지 않았어요');
+    if (!k) throw new Error('식이 끝나지 않았습니다');
     if (k.t === 'num') return () => k.v;
     if (k.t === 'x') return x => x;
     if (k.t === '(') return inside(')', false);
@@ -92,10 +92,10 @@ export function compile(src) {
       }
       return exp ? x => Math.pow(k.f(arg(x)), exp(x)) : x => k.f(arg(x));
     }
-    throw new Error('식을 이해하지 못했어요');
+    throw new Error('식을 이해할 수 없습니다');
   }
   if (!tk.length) throw new Error('식을 입력하세요');
   const f = sum();
-  if (i < tk.length) throw new Error('식을 이해하지 못했어요');
+  if (i < tk.length) throw new Error('식을 이해할 수 없습니다');
   return f;
 }

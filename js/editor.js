@@ -1,5 +1,5 @@
 // 편집 상태, 화면 렌더링, 실행 취소, 자동 저장
-import { PW, PH, GAP, drawPage, drawObj, drawStroke, bbox, unionBox, buildPath, pageCanvas, setOnImage } from './render.js';
+import { PW, PH, GAP, drawPage, drawObj, drawStroke, unionBox, solid, piece, looseEnd, pageCanvas, setOnImage } from './render.js';
 import { saveNote, uid, cfg } from './store.js';
 
 export const ADD_H = 96; // 마지막 장 아래 "페이지 추가" 영역 높이
@@ -16,6 +16,10 @@ export const S = {
 const $ = id => document.getElementById(id);
 const base = $('base'), live = $('live'), stage = $('stage');
 const bc = base.getContext('2d', { alpha: false }), lc = live.getContext('2d');
+// 쓰는 중인 잉크는 화면 합성을 기다리지 않는 저지연 캔버스에 바로 그린다.
+// ink: 확정된 부분(덧그리기만 한다) / tail: 펜촉까지의 짧은 끝부분(매번 지우고 다시 그린다)
+const low = { desynchronized: cfg.fastInk };
+const ink = $('ink'), tail = $('tail'), ic = ink.getContext('2d', low), tc = tail.getContext('2d', low);
 let W = 1, H = 1, dpr = 1, dBase = false, dLive = false, raf = 0;
 
 /* ---------- 좌표 ---------- */
@@ -55,7 +59,7 @@ export function redraw() { dBase = dLive = true; raf ||= requestAnimationFrame(f
 export function redrawLive() { dLive = true; raf ||= requestAnimationFrame(frame); }
 setOnImage(redraw);
 
-const desk = () => getComputedStyle(document.documentElement).getPropertyValue('--desk').trim() || '#dfe6ee';
+const desk = () => getComputedStyle(document.documentElement).getPropertyValue('--desk').trim() || '#c9c9c7';
 let deskColor = desk();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { deskColor = desk(); redraw(); });
 
@@ -86,10 +90,10 @@ function drawBase() {
   const t = topOf(S.pages.length);
   if (t < y1) {
     pageTf(bc, S.pages.length);
-    bc.strokeStyle = bc.fillStyle = '#6d8097'; bc.lineWidth = 1.5; bc.setLineDash([7, 6]);
+    bc.strokeStyle = bc.fillStyle = '#7d7d7a'; bc.lineWidth = 1.5; bc.setLineDash([7, 6]);
     bc.strokeRect(1, 1, PW - 2, ADD_H - 14); bc.setLineDash([]);
-    bc.font = '600 18px system-ui, sans-serif'; bc.textAlign = 'center'; bc.textBaseline = 'middle';
-    bc.fillText('+ 눌러서 페이지 추가', PW / 2, (ADD_H - 14) / 2);
+    bc.font = '18px system-ui, sans-serif'; bc.textAlign = 'center'; bc.textBaseline = 'middle';
+    bc.fillText('+ 페이지', PW / 2, (ADD_H - 14) / 2);
   }
   lastFull = performance.now(); cost = lastFull - now;
   if (S.moving && cost > 11) {
@@ -103,14 +107,8 @@ function drawLive() {
   lc.setTransform(1, 0, 0, 1, 0, 0);
   lc.clearRect(0, 0, live.width, live.height);
   const a = S.action, z = S.cam.z;
-  if (a?.kind === 'ink') {
-    pageTf(lc, a.page); lc.save(); lc.beginPath(); lc.rect(0, 0, PW, PH); lc.clip();
-    lc.fillStyle = a.c; lc.globalAlpha = a.k === 'hl' ? .45 : a.k === 'pencil' ? .72 : 1;
-    lc.fill(a.shape ? buildPath(a.shape.p, true) : buildPath([...a.p, ...a.pred]));
-    lc.restore();
-  }
   if (a?.kind === 'lasso' && a.poly.length > 1) {
-    pageTf(lc, a.page); lc.strokeStyle = '#1f4e9e'; lc.fillStyle = 'rgba(31,78,158,.08)'; lc.lineWidth = 1.6 / z; lc.setLineDash([6 / z, 4 / z]);
+    pageTf(lc, a.page); lc.strokeStyle = '#111'; lc.fillStyle = 'rgba(0,0,0,.05)'; lc.lineWidth = 1.6 / z; lc.setLineDash([6 / z, 4 / z]);
     lc.beginPath(); a.poly.forEach(([x, y]) => lc.lineTo(x, y)); lc.fill(); lc.stroke(); lc.setLineDash([]);
   }
   const s = S.sel;
@@ -119,16 +117,53 @@ function drawLive() {
     pageTf(lc, i);
     if (a?.sel) { lc.save(); lc.transform(a.s, 0, 0, a.s, a.tx, a.ty); s.objs.forEach(o => drawObj(lc, o)); lc.restore(); }
     const b = selBox();
-    lc.strokeStyle = '#1f4e9e'; lc.lineWidth = 1.4 / z; lc.setLineDash([5 / z, 4 / z]); lc.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]); lc.setLineDash([]);
+    lc.strokeStyle = '#111'; lc.lineWidth = 1.4 / z; lc.setLineDash([5 / z, 4 / z]); lc.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]); lc.setLineDash([]);
     lc.fillStyle = '#fff'; lc.beginPath(); lc.arc(b[2], b[3], 7 / z, 0, 7); lc.fill(); lc.stroke();
   }
   const c = S.cursor;
-  if (c && !(a?.kind === 'ink')) {
+  if (c && a?.kind !== 'ink') {
     lc.setTransform(dpr, 0, 0, dpr, 0, 0); lc.beginPath();
     lc.arc(c.x, c.y, Math.max(1.5, c.r), 0, 7);
     if (c.color) { lc.globalAlpha = .55; lc.fillStyle = c.color; lc.fill(); lc.globalAlpha = 1; }
     else { lc.fillStyle = 'rgba(255,255,255,.4)'; lc.fill(); lc.strokeStyle = '#55657a'; lc.lineWidth = 1; lc.stroke(); }
   }
+}
+/* ---------- 쓰는 중인 잉크 ---------- */
+let inkToken = 0, tailBox = null;
+const alphaOf = k => k === 'hl' ? .45 : k === 'pencil' ? .72 : 1;
+function wipeInk() {
+  inkToken++;
+  for (const c of [ic, tc]) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, ink.width, ink.height); }
+  tailBox = null;
+}
+export function inkStart(a) {
+  wipeInk();
+  a.drawn = 1;
+  for (const c of [ic, tc]) { c.canvas.style.opacity = alphaOf(a.k); pageTf(c, a.page); c.fillStyle = a.c; }
+}
+/** 새로 들어온 만큼만 그린다. 획이 아무리 길어도 드는 시간이 같다. */
+export function inkDraw(a, tip = []) {
+  const n = a.p.length / 3;
+  if (n - 1 > a.drawn) { ic.fill(piece(a.p, a.drawn, n - 1)); a.drawn = n - 1; }
+  const t = [...looseEnd(a.p), ...(n > 1 ? a.p.slice(-3) : []), ...tip], g = 2 + a.size;
+  if (tailBox) tc.clearRect(...tailBox);
+  tc.fill(solid(t));
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < t.length; i += 3) {
+    const r = t[i + 2] + g;
+    x0 = Math.min(x0, t[i] - r); y0 = Math.min(y0, t[i + 1] - r); x1 = Math.max(x1, t[i] + r); y1 = Math.max(y1, t[i + 1] + r);
+  }
+  tailBox = [x0, y0, x1 - x0, y1 - y0];
+}
+export function inkShape(a) {
+  wipeInk();
+  pageTf(ic, a.page); ic.fill(solid(a.shape.p));
+}
+/** 본 캔버스에 옮겨 그린 획이 화면에 나온 다음에 지워야 깜빡이지 않는다 */
+export function inkEnd(now) {
+  if (now) return wipeInk();
+  const t = ++inkToken;
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (t === inkToken) wipeInk(); }));
 }
 function frame() {
   raf = 0;
@@ -141,7 +176,8 @@ new ResizeObserver(() => {
   if (!r.width || !r.height) return;
   const refit = Math.abs(S.cam.z - fitZoom()) < .001, [, wy] = toWorld(0, 0);
   W = r.width; H = r.height; dpr = Math.min(3, devicePixelRatio || 1);
-  for (const c of [base, live]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  if (S.action?.kind === 'ink') S.action = null;
+  for (const c of [base, live, ink, tail]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
   if (!S.note) return;
   const z = refit ? fitZoom() : S.cam.z;
   setCam(S.cam.x, -wy * z, z);
@@ -254,7 +290,7 @@ export function flush() {
       console.error(e);
       if (S.note === note) { stored = []; dirty = true; }
       emit('save', '저장 실패');
-      emit('toast', e?.name === 'QuotaExceededError' ? '기기 저장 공간이 부족해 저장하지 못했어요. 백업을 내보내 주세요.' : '저장하지 못했어요. 백업을 내보내 주세요.');
+      emit('toast', e?.name === 'QuotaExceededError' ? '기기 저장 공간이 부족해 저장하지 못했습니다. 백업을 내보내세요.' : '저장하지 못했습니다. 백업을 내보내세요.');
     });
 }
 export async function makeThumb(page) {

@@ -2,7 +2,7 @@
 import { S, setTool, run, emit, view } from './editor.js';
 import { cfg, setCfg } from './store.js';
 
-export const INKS = ['#1b2430', '#d33a2c', '#1f5fd0', '#1a8a5a', '#8a3fc0'];
+export const INKS = ['#1a1a1a', '#d33a2c', '#1f5fd0', '#1a8a5a', '#8a3fc0'];
 const el = document.getElementById('radial');
 let open = false, cx = 0, cy = 0, items = [], hot = -1, slid = false;
 

@@ -6,23 +6,21 @@ const FONT = '"Times New Roman", Georgia, serif';
 
 const geo = new WeakMap(); // 획 객체는 불변이라 경로를 객체 단위로 캐시한다
 
-export function buildPath(p, sharp) {
-  const path = new Path2D(), n = p.length / 3, s = [];
-  if (sharp || n < 3) s.push(...p);
-  else {
-    s.push(p[0], p[1], p[2]);
-    for (let i = 1; i < n - 1; i++) {
-      const a = i * 3 - 3, b = i * 3, c = i * 3 + 3;
-      const m0 = i === 1 ? [p[0], p[1], p[2]] : [0, 1, 2].map(k => (p[a + k] + p[b + k]) / 2);
-      const m1 = i === n - 2 ? [p[c], p[c + 1], p[c + 2]] : [0, 1, 2].map(k => (p[b + k] + p[c + k]) / 2);
-      const steps = Math.max(1, Math.min(16, Math.ceil(dist(m0[0], m0[1], m1[0], m1[1]) / 1.5)));
-      for (let k = 1; k <= steps; k++) {
-        const t = k / steps, u = 1 - t;
-        for (let j = 0; j < 3; j++) s.push(u * u * m0[j] + 2 * u * t * p[b + j] + t * t * m1[j]);
-      }
-    }
+const mid = (p, a, b) => [(p[a] + p[b]) / 2, (p[a + 1] + p[b + 1]) / 2, (p[a + 2] + p[b + 2]) / 2];
+const at = (p, a) => [p[a], p[a + 1], p[a + 2]];
+/** i 번째 점을 제어점으로 하는 곡선 한 토막(이웃 중점 → 이웃 중점)을 out 에 잇는다 */
+function curve(p, i, out, toEnd) {
+  const b = i * 3, m0 = i === 1 ? at(p, 0) : mid(p, b - 3, b), m1 = toEnd ? at(p, b + 3) : mid(p, b, b + 3);
+  const steps = Math.max(1, Math.min(16, Math.ceil(dist(m0[0], m0[1], m1[0], m1[1]) / 1.5)));
+  if (!out.length) out.push(...m0);
+  for (let k = 1; k <= steps; k++) {
+    const t = k / steps, u = 1 - t;
+    for (let j = 0; j < 3; j++) out.push(u * u * m0[j] + 2 * u * t * p[b + j] + t * t * m1[j]);
   }
-  // 원과 사다리꼴을 모두 같은 방향으로 감아 nonzero 채우기에서 합집합이 되게 한다
+}
+/** 굵기가 변하는 꺾은선. 원과 사다리꼴을 같은 방향으로 감아 nonzero 채우기에서 합집합이 되게 한다 */
+export function solid(s) {
+  const path = new Path2D();
   for (let i = 0; i < s.length; i += 3) {
     const x = s[i], y = s[i + 1], r = s[i + 2];
     path.moveTo(x + r, y); path.arc(x, y, r, 0, Math.PI * 2);
@@ -35,6 +33,21 @@ export function buildPath(p, sharp) {
   }
   return path;
 }
+function buildPath(p, sharp) {
+  const n = p.length / 3;
+  if (sharp || n < 3) return solid(p);
+  const s = [];
+  for (let i = 1; i < n - 1; i++) curve(p, i, s, i === n - 2);
+  return solid(s);
+}
+/** 필기 중 새로 확정된 토막 [from, to) 만의 경로 */
+export function piece(p, from, to) {
+  const s = [];
+  for (let i = from; i < to; i++) curve(p, i, s, false);
+  return solid(s);
+}
+/** 아직 확정되지 않은 끝부분의 시작점 */
+export const looseEnd = p => p.length < 9 ? p.slice(0, 3) : mid(p, p.length - 6, p.length - 3);
 
 export function bbox(o) {
   if (o.t !== 's') return [o.x, o.y, o.x + o.w, o.y + o.h];

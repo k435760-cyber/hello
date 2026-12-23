@@ -1,7 +1,7 @@
 import { S, on, emit, openNote, closeNote, flush, renameNote, setTool, undo, redo, commit, addPage, goPage, currentPage, topOf, view, pageIndex,
   selBox, select, mapSel, addObjs, paste, transform, viewCenter, newPage, makeThumb } from './editor.js';
 import { listNotes, loadPages, saveNote, deleteNote, uid, cfg, setCfg } from './store.js';
-import { h, icon, confirmBox, formulaBox, graphBox, exportBox, settingsBox } from './dialogs.js';
+import { h, icon, confirmBox, renameBox, formulaBox, graphBox, exportBox, settingsBox } from './dialogs.js';
 import { initInput } from './input.js';
 import { radial, INKS } from './radial.js';
 import { drawPage, ready, PW, PH, PAPERS } from './render.js';
@@ -16,7 +16,7 @@ function toast(msg, label, fn) {
   toastT = setTimeout(() => { $('toast').hidden = true; }, label ? 8000 : msg.length > 14 ? 4000 : 1100);
 }
 on('toast', toast);
-const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e.message || '문제가 생겼어요'); } };
+const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e.message || '오류가 발생했습니다'); } };
 
 /* ================= 노트 목록 ================= */
 let notes = [];
@@ -27,69 +27,96 @@ async function showHome() {
 }
 function renderHome() {
   const q = $('search').value.trim().toLowerCase(), list = notes.filter(n => n.title.toLowerCase().includes(q));
-  $('grid').replaceChildren(
-    ...(q ? [] : [h('div', { className: 'note new' }, h('button', { className: 'open', onclick: create }, h('span', { className: 'sheet' }, icon('plus')), h('b', {}, '새 노트')))]),
-    ...list.map(n => h('div', { className: 'note' },
-      h('button', { className: 'open', onclick: () => open(n) }, h('img', { className: 'sheet', alt: '', src: n.thumb || 'data:,' }), h('b', {}, n.title || '제목 없음'),
-        h('small', {}, `${new Date(n.updated).toLocaleDateString('ko', { month: 'long', day: 'numeric' })} · ${n.order.length}쪽`)),
-      h('button', { className: 'ico del', 'aria-label': `${n.title} 삭제`, onclick: () => remove(n) }, icon('trash')))));
-  $('homeMsg').textContent = q && !list.length ? `'${$('search').value.trim()}' 이름의 노트가 없어요.` : '';
+  const day = t => { const d = new Date(t); return `${d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '.'}${d.getMonth() + 1}.${d.getDate()}`; };
+  $('grid').replaceChildren(...list.map(n => h('div', { className: 'note' },
+    h('button', { className: 'open', 'aria-label': n.title, onclick: () => open(n) }, h('img', { className: 'sheet', alt: '', src: n.thumb || 'data:,' })),
+    h('div', { className: 'cap' }, h('div', {}, h('b', {}, n.title), h('small', {}, `${day(n.updated)}  ${n.order.length}쪽`)),
+      h('button', { className: 'ico', 'aria-label': `${n.title} 메뉴`, onclick: e => menu(e.currentTarget, [['이름 바꾸기', () => rename(n)], ['삭제', () => remove(n)]]) }, icon('more'))))));
+  $('homeMsg').textContent = list.length ? '' : q ? '검색 결과 없음' : '노트 없음';
 }
 $('search').oninput = renderHome;
-const create = guard(async () => {
+const rename = guard(async n => {
+  const t = await renameBox(n.title);
+  if (t) { await saveNote({ ...n, title: t }); await showHome(); }
+});
+const create = $('newNote').onclick = guard(async () => {
   const page = newPage(), d = new Date();
-  const note = { id: uid(), title: `${d.getMonth() + 1}월 ${d.getDate()}일 노트`, order: [page.id], updated: +d, thumb: await makeThumb(page) };
+  const note = { id: uid(), title: `${d.getMonth() + 1}월 ${d.getDate()}일`, order: [page.id], updated: +d, thumb: await makeThumb(page) };
   await saveNote(note, [page]);
   navigator.storage?.persist?.().catch(() => {}); // 브라우저가 임의로 비우지 않게 요청
   await open(note);
 });
 const open = guard(async n => {
   const pages = await loadPages(n);
-  if (!pages.length) throw new Error('노트 내용을 찾지 못했어요');
+  if (!pages.length) throw new Error('노트 내용을 찾을 수 없습니다');
   $('home').hidden = true; $('editor').hidden = false; $('pages').hidden = true;
   $('title').value = n.title; $('saveState').textContent = '';
   openNote(n, pages); setTool('pen'); sync();
 });
 const remove = guard(async n => {
-  if (!await confirmBox('노트를 삭제할까요?', `'${n.title}' 노트와 ${n.order.length}쪽이 영구히 삭제됩니다.`, '삭제')) return;
+  if (!await confirmBox('노트 삭제', `'${n.title}' ${n.order.length}쪽. 되돌릴 수 없습니다.`, '삭제')) return;
   await deleteNote(n); await showHome();
 });
-$('back').onclick = guard(async () => { radial.close(); await closeNote(); await showHome(); });
+$('back').onclick = guard(async () => { radial.close(); closePop(); await closeNote(); await showHome(); });
 $('title').onchange = () => { $('title').value = $('title').value.trim() || '제목 없음'; renameNote($('title').value); };
 $('title').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 
-/* ================= 도구 막대 ================= */
-const HLS = ['#ffd84d', '#8fe38f', '#ff9fc0', '#8fd0ff', '#ffb163'];
-$('undo').onclick = undo; $('redo').onclick = redo;
-for (const b of $('tools').children) b.onclick = () => setTool(b.dataset.tool);
-for (const b of $('insert').children) b.onclick = () => emit('cmd', b.dataset.insert);
-
-const press = (b, v) => { b.setAttribute('aria-pressed', v); return b; };
-const seg = (key, map) => Object.entries(map).map(([v, t]) => press(h('button', { className: 'txt', onclick: () => { setCfg({ [key]: v }); options(); } }, t), cfg[key] === v));
-function colors(key, list) {
-  const set = c => { setCfg({ [key]: c }); options(); };
-  const sw = c => { const b = press(h('button', { className: 'sw', 'aria-label': '색 ' + c, onclick: () => set(c) }, h('i')), cfg[key] === c); b.style.setProperty('--c', c); return b; };
-  const custom = press(h('label', { className: 'sw custom' }, h('i'), h('input', { type: 'color', value: cfg[key], 'aria-label': '다른 색', onchange: e => set(e.target.value) })), !list.includes(cfg[key]));
-  return [...list.map(sw), custom];
+/* ================= 팝업 메뉴 ================= */
+const popEl = $('pop');
+let popFor = null;
+function pop(anchor, ...nodes) {
+  popEl.replaceChildren(...nodes.flat());
+  popEl.hidden = false; popFor = anchor;
+  const a = anchor.getBoundingClientRect(), w = popEl.offsetWidth, ht = popEl.offsetHeight;
+  popEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, a.left + a.width / 2 - w / 2)) + 'px';
+  popEl.style.top = (a.bottom + ht + 8 < innerHeight ? a.bottom + 4 : a.top - ht - 6) + 'px';
 }
-const widths = (key, list, px) => list.map((w, i) => {
-  const b = press(h('button', { className: 'wd', 'aria-label': `굵기 ${i + 1}`, onclick: () => { setCfg({ [key]: w }); options(); } }, h('i')), cfg[key] === w);
+const closePop = () => { popEl.hidden = true; popFor = null; };
+// 바깥을 누르면 닫는다. 이벤트는 막지 않으므로 종이를 누르면 바로 이어서 쓸 수 있다
+document.addEventListener('pointerdown', e => { if (popFor && !popEl.contains(e.target) && !popFor.contains(e.target)) closePop(); }, true);
+const toggle = (anchor, build) => popFor === anchor ? closePop() : build();
+const menu = (anchor, items) => toggle(anchor, () => pop(anchor, items.map(([t, fn, ic]) => h('button', { className: 'txt wide', onclick: () => { closePop(); fn(); } }, ic && icon(ic), t))));
+
+/* ================= 도구 막대 ================= */
+const MORE = { color: [...INKS, '#e07b00', '#00838f', '#c2185b', '#6d4c41', '#777777', '#000000'], hlColor: ['#ffd84d', '#8fe38f', '#ff9fc0', '#8fd0ff', '#ffb163'] };
+$('undo').onclick = undo; $('redo').onclick = redo;
+const press = (b, v) => { b.setAttribute('aria-pressed', v); return b; };
+const set = (key, v, tool) => { setCfg({ [key]: v }); if (tool && S.tool !== tool) setTool(tool); else options(); };
+const line = (cls, ...k) => h('div', { className: cls }, ...k);
+const seg = (key, map) => line('line', Object.entries(map).map(([v, t]) => press(h('button', { className: 'txt', onclick: () => set(key, v) }, t), cfg[key] === v)));
+const swatch = (key, c, tool) => { const b = press(h('button', { className: 'sw', 'aria-label': '색 ' + c, onclick: () => set(key, c, tool) }, h('i')), cfg[key] === c); b.style.setProperty('--c', c); return b; };
+const widths = (key, list, px) => line('line', list.map((w, i) => {
+  const b = press(h('button', { className: 'wd', 'aria-label': `굵기 ${i + 1}`, onclick: () => set(key, w) }, h('i')), cfg[key] === w);
   b.style.setProperty('--h', px[i] + 'px'); return b;
-});
-const gap = () => h('span', { className: 'gap' });
+}));
+const palette = key => line('line wrap', MORE[key].map(c => swatch(key, c)),
+  h('label', { className: 'sw custom' }, '기타', h('input', { type: 'color', value: cfg[key], 'aria-label': '다른 색', onchange: e => set(key, e.target.value) })));
+const panels = {
+  pen: () => [seg('penKind', { ball: '볼펜', nib: '만년필', pencil: '연필' }), widths('size', [1.4, 2.4, 3.8, 6], [2, 3, 5, 8]), palette('color')],
+  hl: () => [widths('hlSize', [10, 16, 26], [5, 9, 14]), palette('hlColor')],
+  eraser: () => [seg('eraserMode', { stroke: '획 전체', part: '닿은 곳만' }), widths('eraserSize', [7, 14, 28], [4, 8, 14])],
+};
+let panel = null; // 열려 있는 도구 옵션
+const showPanel = (anchor, t) => { panel = t; pop(anchor, panels[t]()); };
+for (const b of $('tools').children) b.onclick = () => {
+  const t = b.dataset.tool;
+  if (S.tool !== t) { closePop(); setTool(t); } else if (panels[t]) toggle(b, () => showPanel(b, t));
+};
+$('now').onclick = () => toggle($('now'), () => { if (S.tool !== S.prevDraw) setTool(S.prevDraw); showPanel($('now'), S.prevDraw); });
+$('add').onclick = () => menu($('add'), [['수식', () => emit('cmd', 'formula'), 'formula'], ['함수 그래프', () => emit('cmd', 'graph'), 'graph'], ['사진', () => emit('cmd', 'image'), 'image'], ...(S.clip ? [['붙여넣기', paste, 'copy']] : [])]);
+$('more').onclick = () => menu($('more'), [['내보내기', share], ['설정', settings]]);
 function options() {
-  const t = S.tool;
-  $('opts').replaceChildren(...(
-    t === 'pen' ? [...colors('color', INKS), gap(), ...widths('size', [1.4, 2.4, 3.8, 6], [2, 3, 5, 8]), gap(), ...seg('penKind', { ball: '볼펜', nib: '만년필', pencil: '연필' })]
-      : t === 'hl' ? [...colors('hlColor', HLS), gap(), ...widths('hlSize', [10, 16, 26], [5, 9, 14])]
-        : t === 'eraser' ? [...seg('eraserMode', { stroke: '획 전체', part: '닿은 곳만' }), gap(), ...widths('eraserSize', [7, 14, 28], [4, 8, 14])]
-          : [h('button', { className: 'txt', disabled: !S.clip, onclick: paste }, '붙여넣기'), h('small', {}, '둘러싸거나 눌러서 선택')]));
-  for (const b of $('tools').children) press(b, b.dataset.tool === t);
+  const hl = S.prevDraw === 'hl', key = hl ? 'hlColor' : 'color';
+  for (const b of $('tools').children) press(b, b.dataset.tool === S.tool);
+  $('tools').children[0].style.setProperty('--tip', cfg.color); $('tools').children[1].style.setProperty('--tip', cfg.hlColor);
+  $('quick').replaceChildren(...MORE[key].slice(0, 5).map(c => swatch(key, c, S.prevDraw)));
+  $('now').style.setProperty('--c', cfg[key]);
+  if (popFor && panel && (popFor === $('now') || $('tools').contains(popFor))) showPanel(popFor, panel);
 }
 function sync() { $('undo').disabled = !S.undo.length; $('redo').disabled = !S.redo.length; if (!$('pages').hidden) schedulePages(); }
 on('tool', options);
-on('change', () => { sync(); $('saveState').textContent = '저장 중'; });
-on('save', m => { $('saveState').textContent = m; });
+on('change', sync);
+on('save', m => { $('saveState').textContent = m === '저장됨' ? '' : m; });
 
 /* ================= 선택 막대 ================= */
 function selbar() {
@@ -148,7 +175,7 @@ $('pickImage').onchange = guard(async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
   const url = URL.createObjectURL(f), im = new Image();
-  try { im.src = url; await im.decode(); } catch { throw new Error('이 사진은 열 수 없어요'); } finally { URL.revokeObjectURL(url); }
+  try { im.src = url; await im.decode(); } catch { throw new Error('열 수 없는 사진입니다'); } finally { URL.revokeObjectURL(url); }
   const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), c = h('canvas', { width: Math.round(im.naturalWidth * k), height: Math.round(im.naturalHeight * k) }), x = c.getContext('2d');
   x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
   place({ t: 'i', src: c.toDataURL('image/jpeg', .85) }, 420, 420 * c.height / c.width);
@@ -172,24 +199,23 @@ function pagesPanel() {
   $('pages').replaceChildren(
     h('label', { className: 'set' }, '종이', h('select', { onchange: e => commit(S.pages.map((p, i) => i === currentPage() ? { ...p, paper: e.target.value } : p)) },
       ...Object.entries(PAPERS).map(([v, t]) => h('option', { value: v, selected: S.pages[cur].paper === v }, t)))),
-    h('p'),
     ...S.pages.map((p, i) => h('figure', { className: i === cur ? 'cur' : '' },
       h('button', { className: 'thumb', 'aria-label': `${i + 1}쪽으로 이동`, onclick: () => { goPage(i); pagesPanel(); } }, thumb(p)),
       h('figcaption', {}, h('span', {}, String(i + 1)),
         b('up', '위로', () => swap(i, i - 1), i === 0), b('down', '아래로', () => swap(i, i + 1), i === S.pages.length - 1),
         b('copy', '페이지 복제', () => { commit([...S.pages.slice(0, i + 1), { ...p, id: uid() }, ...S.pages.slice(i + 1)]); goPage(i + 1); }),
-        b('trash', '페이지 삭제', () => { select(null, []); commit(S.pages.filter(q => q !== p)); toast('페이지를 삭제했어요', '되돌리기', undo); }, S.pages.length === 1)))),
-    h('button', { className: 'txt primary wide', onclick: () => addPage(currentPage() + 1) }, icon('plus'), '다음 쪽 추가'));
+        b('trash', '페이지 삭제', () => { select(null, []); commit(S.pages.filter(q => q !== p)); toast('페이지 삭제됨', '되돌리기', undo); }, S.pages.length === 1)))),
+    h('button', { className: 'txt wide', onclick: () => addPage(currentPage() + 1) }, icon('plus'), '페이지 추가'));
 }
 $('pagesBtn').onclick = () => { const p = $('pages'); p.hidden = !p.hidden; if (!p.hidden) { pagesPanel(); p.querySelector('.cur')?.scrollIntoView({ block: 'center' }); } };
 
 /* ================= 내보내기·백업·설정 ================= */
 const pack = list => new Blob([JSON.stringify({ app: 'monun', version: 1, notes: list })], { type: 'application/json' });
 const bare = pages => pages.map(({ paper, objs }) => ({ paper, objs }));
-$('shareBtn').onclick = guard(async () => {
+const share = guard(async () => {
   const kind = await exportBox(), name = S.note?.title || '노트';
   if (!kind) return;
-  toast('만드는 중이에요');
+  toast('만드는 중');
   if (kind === 'pdf') await deliver(await toPDF(S.pages), name + '.pdf');
   else if (kind === 'png') await deliver(await toPNG(S.pages[currentPage()]), `${name} ${currentPage() + 1}.png`);
   else await deliver(pack([{ title: name, pages: bare(S.pages) }]), name + '.monun.json');
@@ -198,7 +224,7 @@ const exportAll = guard(async () => {
   await flush();
   const all = [];
   for (const n of await listNotes()) all.push({ title: n.title, pages: bare(await loadPages(n)) });
-  if (!all.length) return toast('백업할 노트가 없어요');
+  if (!all.length) return toast('백업할 노트 없음');
   await deliver(pack(all), `모눈 백업 ${new Date().toISOString().slice(0, 10)}.monun.json`);
 });
 $('pickBackup').onchange = guard(async e => {
@@ -211,21 +237,21 @@ $('pickBackup').onchange = guard(async e => {
   }
   if (S.note) await closeNote();
   await showHome();
-  toast(`노트 ${list.length}개를 불러왔어요`);
+  toast(`노트 ${list.length}개 불러옴`);
 });
 const settings = () => settingsBox({ onExport: exportAll, onImport: () => $('pickBackup').click() });
-$('gear').onclick = $('homeGear').onclick = settings;
+$('homeGear').onclick = settings;
 
 /* ================= 시작 ================= */
 addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 addEventListener('pagehide', () => flush());
 initInput(); options();
-showHome().catch(e => { console.error(e); $('homeMsg').textContent = '이 브라우저에서 저장소를 열 수 없어요. 개인정보 보호 모드라면 일반 창에서 열어 주세요.'; });
+showHome().catch(e => { console.error(e); $('homeMsg').textContent = '저장소를 열 수 없습니다. 시크릿 창이라면 일반 창에서 여세요.'; });
 
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(reg => {
-    const offer = w => toast('새 버전이 있어요', '업데이트', async () => { await flush(); w.postMessage('skip'); });
+    const offer = w => toast('새 버전', '업데이트', async () => { await flush(); w.postMessage('skip'); });
     if (reg.waiting && had) offer(reg.waiting);
     reg.addEventListener('updatefound', () => {
       const w = reg.installing;

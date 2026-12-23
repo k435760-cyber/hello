@@ -27,13 +27,19 @@ const btn = (t, onclick, cls = '') => h('button', { type: 'button', className: '
 
 export const confirmBox = (title, body, yes) => modal(title, close => [h('p', {}, body), foot(btn('취소', () => close(false)), btn(yes, () => close(true), 'primary'))]);
 
+export const renameBox = title => modal('이름 바꾸기', close => {
+  const i = h('input', { type: 'text', value: title, maxLength: 80, 'aria-label': '노트 이름' }), done = () => close(i.value.trim());
+  i.style.width = '100%'; i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) done(); };
+  return [i, foot(btn('취소', () => close()), btn('확인', done, 'primary'))];
+});
+
 /* ---------- 수식 ---------- */
 let mj;
 const loadMathJax = () => mj ??= new Promise((ok, no) => {
   window.MathJax = { startup: { typeset: false }, svg: { fontCache: 'none' }, options: { enableMenu: false, menuOptions: { settings: { assistiveMml: false } } } };
   const s = h('script', { src: 'vendor/mathjax-tex-svg.js' });
   s.onload = () => MathJax.startup.promise.then(ok, no);
-  s.onerror = () => { mj = null; s.remove(); no(new Error('수식 엔진을 불러오지 못했어요')); };
+  s.onerror = () => { mj = null; s.remove(); no(new Error('수식 엔진을 불러오지 못했습니다')); };
   document.head.append(s);
 });
 const HOLE = '▢', EX = 10; // 1ex = 페이지 10단위 (본문 필기 크기에 맞춤)
@@ -55,7 +61,7 @@ const KEYS = {
   '집합·논리': [['∈', '\\in '], ['∉', '\\notin '], ['⊂', '\\subset '], ['∪', '\\cup '], ['∩', '\\cap '], ['∅', '\\varnothing '], ['ℝ', '\\mathbb{R}'], ['ℤ', '\\mathbb{Z}'], ['ℕ', '\\mathbb{N}'], ['∀', '\\forall '], ['∃', '\\exists '], ['⇒', '\\Rightarrow '], ['⇔', '\\Leftrightarrow '], ['∴', '\\therefore '], ['∵', '\\because '], ['ₙCᵣ', '{}_{▢}\\mathrm{C}_{▢}'], ['ₙPᵣ', '{}_{▢}\\mathrm{P}_{▢}']],
   그리스: ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'theta', 'lambda', 'mu', 'rho', 'sigma', 'phi', 'omega', 'Gamma', 'Delta', 'Theta', 'Sigma', 'Phi', 'Omega'].map((n, i) => ['αβγδεθλμρσφωΓΔΘΣΦΩ'[i], `\\${n} `]),
 };
-export const formulaBox = (init = '') => modal(init ? '수식 고치기' : '수식 넣기', close => {
+export const formulaBox = (init = '') => modal(init ? '수식 고치기' : '수식', close => {
   const ta = h('textarea', { rows: 3, value: init, placeholder: '예: \\int_0^1 x^2 \\, dx', spellcheck: false, autocapitalize: 'off', autocorrect: 'off', 'aria-label': 'LaTeX 수식' });
   const prev = h('div', { className: 'preview' }), err = h('div', { className: 'err', role: 'status' }), keys = h('div', { className: 'keys' }), tabs = h('div', { className: 'tabs' });
   let good = null, seq = 0;
@@ -73,7 +79,7 @@ export const formulaBox = (init = '') => modal(init ? '수식 고치기' : '수�
       const r = await texToSvg(tex);
       if (n !== seq) return;
       good = { tex, ...r }; ok.disabled = tex.includes(HOLE);
-      err.textContent = ok.disabled ? '빈칸 ▢ 을 모두 채우면 넣을 수 있어요' : '';
+      err.textContent = ok.disabled ? '빈칸 ▢ 을 채우세요' : '';
       prev.replaceChildren(h('img', { alt: tex, src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.svg), width: Math.round(r.w * 1.3) }));
     } catch (e) { if (n === seq) err.textContent = e.message; }
   };
@@ -100,7 +106,7 @@ export const formulaBox = (init = '') => modal(init ? '수식 고치기' : '수�
 
 /* ---------- 그래프 ---------- */
 const FC = ['#1f5fd0', '#d33a2c', '#1a8a5a', '#8a3fc0'];
-export const graphBox = init => modal(init ? '그래프 고치기' : '함수 그래프 넣기', close => {
+export const graphBox = init => modal(init ? '그래프 고치기' : '함수 그래프', close => {
   const v = init?.v ?? [-5, 5, -5, 5], err = h('div', { className: 'err', role: 'status' }), cv = h('canvas', { width: 760, height: 760 });
   const rows = FC.map((c, i) => h('input', { type: 'text', value: init?.fs.find(f => f.c === c)?.e ?? (!init && i === 0 ? 'x^2 - 2' : ''), placeholder: ['x^2 - 2', '2sin(x)', '|x| / 2', '√(x+1)'][i], spellcheck: false, autocapitalize: 'off', 'aria-label': `함수 ${i + 1}`, oninput: () => draw() }));
   const lims = v.map((n, i) => h('input', { type: 'text', inputMode: 'text', value: n, 'aria-label': ['x 최소', 'x 최대', 'y 최소', 'y 최대'][i], oninput: () => draw() }));
@@ -110,9 +116,9 @@ export const graphBox = init => modal(init ? '그래프 고치기' : '함수 그
     good = null; ok.disabled = true;
     try {
       const r = lims.map(l => constant(l.value));
-      if (!r.every(Number.isFinite) || r[0] >= r[1] || r[2] >= r[3]) throw new Error('범위의 최소가 최대보다 작아야 해요');
+      if (!r.every(Number.isFinite) || r[0] >= r[1] || r[2] >= r[3]) throw new Error('최소가 최대보다 작아야 합니다');
       const fs = rows.flatMap((x, i) => x.value.trim() ? [{ e: x.value.trim(), c: FC[i] }] : []);
-      fs.forEach((f, i) => { try { compile(f.e); } catch (e) { throw new Error(`${f.e} — ${e.message}`); } });
+      fs.forEach((f, i) => { try { compile(f.e); } catch (e) { throw new Error(`${f.e}: ${e.message}`); } });
       good = { fs, v: r }; ok.disabled = false; err.textContent = '';
       const c = cv.getContext('2d'); c.setTransform(2, 0, 0, 2, 0, 0); c.clearRect(0, 0, 380, 380);
       drawGraph(c, { x: 0, y: 0, w: 380, h: 380, ...good });
@@ -128,7 +134,7 @@ export const graphBox = init => modal(init ? '그래프 고치기' : '함수 그
 
 /* ---------- 내보내기 ---------- */
 export const exportBox = () => modal('내보내기', close => [
-  h('div', {}, btn('PDF — 노트 전체', () => close('pdf'), 'wide'), btn('PNG — 지금 페이지', () => close('png'), 'wide'), btn('백업 파일 — 다시 불러와 편집 가능', () => close('json'), 'wide')),
+  h('div', {}, btn('PDF (노트 전체)', () => close('pdf'), 'wide'), btn('PNG (지금 페이지)', () => close('png'), 'wide'), btn('백업 파일', () => close('json'), 'wide')),
   foot(btn('취소', () => close()))]);
 
 /* ---------- 설정 ---------- */
@@ -139,7 +145,7 @@ const check = (label, key, note) => h('label', { className: 'set' }, h('span', {
 function probe() {
   // 이 기기의 펜이 웹에 실제로 어떤 값을 주는지 눈으로 확인하는 패드
   const names = { pointerType: '종류', pressure: '필압', tilt: '기울기', twist: '회전', buttons: '버튼', width: '접촉 크기' }, cells = {};
-  const pad = h('div', { className: 'pad' }, '여기에 펜을 대거나 띄워 보세요. S펜은 버튼도 눌러 보세요.');
+  const pad = h('div', { className: 'pad' }, '여기에 펜을 대거나 띄우고 버튼을 눌러 보세요');
   const show = e => {
     e.preventDefault();
     const alt = e.altitudeAngle != null ? 90 - e.altitudeAngle * 180 / Math.PI : Math.hypot(e.tiltX, e.tiltY);
@@ -159,20 +165,21 @@ const ACTS = { toggleEraser: '펜 ↔ 지우개', lastTool: '직전 도구로', 
 
 export const settingsBox = ({ onExport, onImport }) => modal('설정', close => [
   h('h3', {}, '손과 손바닥'),
-  pick('손가락 필기', 'finger', { auto: '자동', on: '항상 쓰기', off: '이동만' }, '자동: 펜을 쓰기 시작하면 손가락은 이동·확대만 합니다'),
-  pick('손바닥 감지', 'palm', { 40: '민감하게', 60: '보통', 90: '둔하게', 0: '크기로 판단 안 함' }, '손가락 이동이 자꾸 무시되면 둔하게'),
-  check('손가락 탭 제스처', 'fingerTaps', '두 손가락 탭 실행 취소, 세 손가락 탭 다시 실행'),
+  pick('손가락 필기', 'finger', { auto: '자동', on: '항상 쓰기', off: '이동만' }, '자동: 펜을 쓰면 손가락은 이동만'),
+  pick('손바닥 감지', 'palm', { 40: '민감하게', 60: '보통', 90: '둔하게', 0: '크기로 판단 안 함' }),
+  check('손가락 탭 제스처', 'fingerTaps', '두 손가락 실행 취소, 세 손가락 다시 실행'),
   h('h3', {}, '펜 제스처'),
-  pick('펜촉 더블탭', 'doubleTap', ACTS, '화면 같은 자리를 톡톡 두드리기'),
-  check('길게 눌러 빠른 메뉴', 'longPress'), check('멈춰서 도형 보정', 'holdShape', '직선·원·타원·삼각형·사각형·포물선'), check('벅벅 그어 지우기', 'scratch', '글씨 위를 세 번 이상 왕복'),
+  pick('펜촉 더블탭', 'doubleTap', ACTS),
+  check('길게 눌러 빠른 메뉴', 'longPress'), check('멈춰서 도형 보정', 'holdShape', '직선·원·타원·삼각형·사각형·포물선'), check('벅벅 그어 지우기', 'scratch'),
   pick('필압', 'pressure', { 0: '없음', 0.5: '약하게', 1: '보통', 1.6: '강하게' }),
+  check('저지연 필기', 'fastInk', '필기가 깜빡이면 끄고 앱을 다시 여세요'),
   h('h3', {}, 'S펜 버튼'),
   pick('누른 채 쓰기', 'sideButton', { eraser: '지우개', lasso: '올가미', hl: '형광펜' }),
   pick('띄워서 한 번 누르기', 'buttonClick', ACTS),
   h('h3', {}, '펜 입력 확인'), ...probe(),
   h('h3', {}, '종이와 백업'),
   pick('새 노트 종이', 'paper', PAPERS),
-  h('div', { className: 'foot' }, btn('제스처 도움말', () => close('help')), btn('백업 불러오기', () => { close(); onImport(); }), btn('전체 백업', () => { close(); onExport(); })),
+  h('div', { className: 'foot' }, btn('제스처', () => close('help')), btn('백업 불러오기', () => { close(); onImport(); }), btn('전체 백업', () => { close(); onExport(); })),
   foot(btn('닫기', () => close(), 'primary'))]).then(r => { if (r === 'help') helpBox(); });
 
 export const helpBox = () => modal('제스처', close => [
@@ -181,7 +188,7 @@ export const helpBox = () => modal('제스처', close => [
   h('h3', {}, '손가락'),
   h('ul', {}, ...['한 손가락 이동, 두 손가락 확대', '두 손가락 탭: 실행 취소', '세 손가락 탭: 다시 실행', '빠르게 두 번 탭: 두 배 확대 ↔ 폭 맞춤'].map(t => h('li', {}, t))),
   h('h3', {}, '웹 앱에서 안 되는 것'),
-  h('p', {}, 'Apple Pencil 몸통 더블탭·스퀴즈·배럴롤과 S펜 에어 액션은 iPadOS와 Android가 웹 앱에 전달하지 않아요. 대신 펜촉 더블탭과 길게 누르기를 쓰세요.'),
+  h('p', {}, 'Apple Pencil 몸통 더블탭·스퀴즈·배럴롤과 S펜 에어 액션은 iPadOS와 Android가 웹 앱에 전달하지 않습니다. 펜촉 더블탭과 길게 누르기로 대신하세요.'),
   h('h3', {}, '지우개와 삽입물'),
   h('p', {}, '지우개는 필기만 지웁니다. 수식·그래프·사진은 올가미로 눌러 선택한 뒤 삭제하세요.'),
   foot(btn('닫기', () => close(), 'primary'))]);
