@@ -126,7 +126,7 @@ h1 { font-size: 36px; font-weight: 500; letter-spacing: -.02em; line-height: 1.2
 #editor.high:not(.narrow) #bar { padding: 0 7px; }
 #editor.high.narrow #bar { top: calc(62px + env(safe-area-inset-top)); }
 #editor.tiny #quick, #saveState:empty { display: none; }
-#editor.tiny #bar .ico { width: clamp(35px, 10.2vw, 44px); }
+#editor.tiny #bar .ico { width: clamp(28px, min(10.2vw, (100vw - 52px) / 8), 44px); }
 #editor.narrow #title { flex: 1; }
 #editor.narrow #saveState { flex: none; }
 #editor.read #bar { display: none; }
