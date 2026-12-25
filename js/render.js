@@ -94,7 +94,7 @@ export function drawTape(ctx, o) {
   ctx.translate(p[0], p[1]); ctx.rotate(Math.atan2(p[n - 2] - p[1], p[n - 3] - p[0]));
   ctx.beginPath();
   // 톱니로 뜯은 양 끝
-  const k = Math.max(3, Math.round(r / 3)), tooth = Math.min(3, l / 8);
+  const k = Math.min(60, Math.max(3, Math.round(r / 3))), gap = Math.max(14, (l + r * 2) / 400), tooth = Math.min(3, l / 8);
   ctx.moveTo(0, -r); ctx.lineTo(l, -r);
   for (let i = 1; i <= k * 2; i++) ctx.lineTo(l + (i % 2 ? tooth : 0), -r + i * r / k);
   for (let i = 0; i <= k * 2; i++) ctx.lineTo(i % 2 ? -tooth : 0, r - i * r / k);
@@ -104,7 +104,7 @@ export function drawTape(ctx, o) {
   else {
     ctx.fill(); ctx.clip();
     ctx.fillStyle = 'rgba(255,255,255,.28)';
-    for (let x = -r * 2; x < l; x += 14) { ctx.beginPath(); ctx.moveTo(x, r); ctx.lineTo(x + r * 2, -r); ctx.lineTo(x + r * 2 + 6, -r); ctx.lineTo(x + 6, r); ctx.fill(); }
+    for (let x = -r * 2; x < l; x += gap) { ctx.beginPath(); ctx.moveTo(x, r); ctx.lineTo(x + r * 2, -r); ctx.lineTo(x + r * 2 + 6, -r); ctx.lineTo(x + 6, r); ctx.fill(); }
   }
   ctx.restore();
 }
@@ -167,6 +167,7 @@ export const ready = objs => Promise.all(objs.filter(o => o.t === 'i' || o.t ===
 /* ---------- 함수 그래프 ---------- */
 const fns = new Map();
 function fn(e) {
+  if (fns.size > 200) fns.clear();
   if (!fns.has(e)) { let f = null; try { f = compile(e); } catch { /* 잘못된 식은 그리지 않는다 */ } fns.set(e, f); }
   return fns.get(e);
 }
@@ -174,6 +175,8 @@ function tick(span) {
   const raw = span / 8, b = 10 ** Math.floor(Math.log10(raw)), m = raw / b;
   return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * b;
 }
+/** 눈금의 위치들. 개수를 미리 정해 두어 아주 큰 수에서도 끝난다 */
+const ticks = (a, b, s) => { const i = Math.ceil(a / s); return Array.from({ length: Math.max(0, Math.min(40, Math.floor(b / s) - i + 1)) }, (_, k) => i + k); };
 export function drawGraph(ctx, o) {
   ctx.save();
   try { graph(ctx, o); } finally { ctx.restore(); }
@@ -184,10 +187,11 @@ function graph(ctx, o) {
   ctx.translate(o.x, o.y);
   ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.fillStyle = '#fff'; ctx.fill(); ctx.clip();
   const sx = tick(xb - xa), sy = tick(yb - ya), fs = Math.max(7, Math.min(13, w / 28));
-  const lab = (v, s) => String(+v.toFixed(Math.max(0, -Math.floor(Math.log10(s)))));
+  const lab = (v, s) => String(+v.toFixed(Math.max(0, Math.min(100, -Math.floor(Math.log10(s))))));
   ctx.lineWidth = .6; ctx.strokeStyle = '#d5dce6'; ctx.beginPath();
-  for (let i = Math.ceil(xa / sx); i * sx <= xb; i++) { ctx.moveTo(X(i * sx), 0); ctx.lineTo(X(i * sx), h); }
-  for (let i = Math.ceil(ya / sy); i * sy <= yb; i++) { ctx.moveTo(0, Y(i * sy)); ctx.lineTo(w, Y(i * sy)); }
+  const tx = ticks(xa, xb, sx), ty = ticks(ya, yb, sy);
+  for (const i of tx) { ctx.moveTo(X(i * sx), 0); ctx.lineTo(X(i * sx), h); }
+  for (const i of ty) { ctx.moveTo(0, Y(i * sy)); ctx.lineTo(w, Y(i * sy)); }
   ctx.stroke();
   const ox = Math.max(0, Math.min(w, X(0))), oy = Math.max(0, Math.min(h, Y(0))), k = fs * .55;
   ctx.strokeStyle = ctx.fillStyle = '#39424f'; ctx.lineWidth = 1.1;
@@ -196,10 +200,10 @@ function graph(ctx, o) {
   ctx.moveTo(ox, 0); ctx.lineTo(ox - k * .7, k * 1.6); ctx.lineTo(ox + k * .7, k * 1.6); ctx.fill();
   ctx.font = `${fs}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   const ly = oy > h - fs * 1.4 ? oy - fs * 1.2 : oy + 2;
-  for (let i = Math.ceil(xa / sx); i * sx <= xb; i++) if (i && X(i * sx) > fs && X(i * sx) < w - fs * 1.6) ctx.fillText(lab(i * sx, sx), X(i * sx), ly);
+  for (const i of tx) if (i && X(i * sx) > fs && X(i * sx) < w - fs * 1.6) ctx.fillText(lab(i * sx, sx), X(i * sx), ly);
   ctx.textBaseline = 'middle'; ctx.textAlign = ox < fs * 2.4 ? 'left' : 'right';
   const lx = ox < fs * 2.4 ? ox + 3 : ox - 3;
-  for (let i = Math.ceil(ya / sy); i * sy <= yb; i++) if (i && Y(i * sy) > fs * 1.6 && Y(i * sy) < h - fs) ctx.fillText(lab(i * sy, sy), lx, Y(i * sy));
+  for (const i of ty) if (i && Y(i * sy) > fs * 1.6 && Y(i * sy) < h - fs) ctx.fillText(lab(i * sy, sy), lx, Y(i * sy));
   ctx.font = `italic ${fs * 1.15}px ${FONT}`; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; ctx.fillText('x', w - 2, oy - k);
   ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText('y', ox + k + 1, 0);
 
@@ -209,7 +213,8 @@ function graph(ctx, o) {
     if (!f) continue;
     ctx.strokeStyle = c; ctx.beginPath();
     let prev = NaN;
-    for (let px = 0; px <= w; px += .5) {
+    const by = Math.max(.5, w / 4000);
+    for (let px = 0; px <= w; px += by) {
       const y = f(xa + px / w * (xb - xa));
       if (!Number.isFinite(y)) { prev = NaN; continue; }
       const py = Math.max(-h * 9, Math.min(h * 10, Y(y)));

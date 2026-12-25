@@ -209,7 +209,10 @@ export function rotate(p, a, cx, cy) {
 const GAPS = { dash: [4.2, 3.2], dot: [.01, 2.6] }; // 굵기의 배수: [긋기, 띄우기]
 /** 표본점 배열을 파선·점선 토막으로 나눈다. phase 를 이어받으면 나눠 그려도 간격이 이어진다. */
 export function dashRuns(s, style, unit, phase = 0) {
-  const [on, off] = GAPS[style].map(v => v * Math.max(unit, 1)), cycle = on + off, runs = [];
+  // 터무니없이 길거나 굵은 획(망가진 파일)에서 끝없이 돌지 않도록 간격을 넓힌다
+  let fat = 0;
+  for (let i = 2; i < s.length; i += 3) fat = Math.max(fat, s[i]);
+  const [on, off] = GAPS[style].map(v => v * Math.max(unit, 1, fat / 8, strokeLength(s) / 1e5)), cycle = on + off, runs = [];
   let run = phase < on ? s.slice(0, 3) : null, at = phase;
   for (let i = 3; i < s.length; i += 3) {
     let a = s.slice(i - 3, i);

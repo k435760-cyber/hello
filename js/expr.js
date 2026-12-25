@@ -13,6 +13,7 @@ const CONST = { pi: Math.PI, e: Math.E };
 const NAMES = [...Object.keys(FN), ...Object.keys(CONST), 'x'].sort((a, b) => b.length - a.length);
 
 function tokenize(src) {
+  if (src.length > 500) throw new Error('식이 너무 깁니다');
   const s = src.toLowerCase()
     .replace(/^\s*(y|[a-z]\s*\(\s*x\s*\))\s*=/, '')
     .replace(/[−–]/g, '-').replace(/[×·∙]/g, '*').replace(/÷/g, '/')

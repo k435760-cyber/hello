@@ -13,7 +13,7 @@ export async function pdfPages(file, progress) {
   const { getDocument } = await load();
   let doc;
   try {
-    doc = await getDocument({ data: await file.arrayBuffer(), cMapUrl: at('cmaps/'), cMapPacked: true, useSystemFonts: true, isEvalSupported: false }).promise;
+    doc = await getDocument({ data: await file.arrayBuffer(), cMapUrl: at('cmaps/'), cMapPacked: true, useSystemFonts: true, isEvalSupported: false, enableXfa: false, maxImageSize: 15e7 }).promise;
   } catch (e) {
     throw new Error(e?.name === 'PasswordException' ? '암호가 걸린 PDF입니다' : '열 수 없는 PDF입니다');
   }

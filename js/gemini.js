@@ -16,7 +16,7 @@ async function refused(r) {
   if (r.status === 401 || r.status === 403 || /api key/i.test(m)) return fail('API 키가 맞지 않습니다. 설정에서 확인하세요.', { key: true });
   if (r.status === 429) return fail('무료 사용 한도를 넘었습니다. 잠시 뒤에 다시 해 보세요.', { next: true });
   if (r.status === 404 || r.status >= 500) return fail('제미나이 서버가 바쁩니다. 잠시 뒤에 다시 해 보세요.', { next: true });
-  return fail('요청이 거절됐습니다. ' + m.slice(0, 120));
+  return fail(/location/i.test(m) ? '이 지역에서는 제미나이를 쓸 수 없습니다.' : '요청이 거절됐습니다. ' + m.slice(0, 120), { next: r.status === 400 }); // 모델마다 받는 설정이 다를 수 있다
 }
 const OFFLINE = '연결하지 못했습니다. 인터넷을 확인하세요.';
 

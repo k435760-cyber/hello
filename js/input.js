@@ -147,7 +147,9 @@ function move(e) {
         if (Math.abs(a.rot - q) < .035) a.rot = q; // 15° 단위에서 살짝 붙는다
       } else if (a.kind === 'scale') {
         const [l, t, r, b] = a.b;
-        a.s = Math.max(.1, Math.min(12, ((wx - l) * (r - l) + (wy - t) * (b - t)) / ((r - l) ** 2 + (b - t) ** 2)));
+        // 거듭 줄이거나 키워도 잡을 수 있는 크기를 벗어나지 않게 한다
+        const lo = Math.min(1, 14 / Math.max(r - l, b - t)), hi = Math.max(1, Math.min(4 * PW / (r - l), 4 * PH / (b - t)));
+        a.s = Math.max(lo, Math.min(hi, ((wx - l) * (r - l) + (wy - t) * (b - t)) / ((r - l) ** 2 + (b - t) ** 2)));
         a.tx = l * (1 - a.s); a.ty = t * (1 - a.s);
       }
     }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compile } from '../js/expr.js';
 import { recognize, cutStroke, isScratch, vertsToPoints, slant, rotate, dashRuns, strokeLength } from '../js/geom.js';
-import { parseBackup } from '../js/export.js';
+import { readBackup, parseBackup } from '../js/export.js';
 import { parse, inline, whole, cleanTex, paginate } from '../js/answer.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -93,4 +93,35 @@ test('파선은 나눠 그려도 한 번에 그린 것과 같다', () => {
   const cut = 13 * 3, a = dashRuns(s.slice(0, cut), 'dash', 2), b = dashRuns(s.slice(cut - 3), 'dash', 2, a.phase);
   assert.ok(Math.abs(len(whole.runs) - len(a.runs) - len(b.runs)) < 1e-6);
   assert.ok(len(whole.runs) > 45 && len(whole.runs) < 70);
+});
+
+test('백업: 모든 종류가 그대로 돌아오고 모르는 값은 버린다', () => {
+  const at = { x: 1, y: 2, w: 30, h: 40 };
+  const objs = [
+    { t: 's', k: 'nib', c: '#1a1a1a', p: [1, 2, 1, 3, 4, 1], d: 'dash', u: 2.4, sharp: true }, { t: 's', k: 'tape', c: '#ffd9a0', p: [1, 2, 9, 3, 4, 9], open: true },
+    { t: 'f', tex: 'x', svg: '<svg/>', c: '#d33a2c', ...at }, { t: 'x', s: '가', ln: ['가'], sz: 20, c: '#1a1a1a', ...at },
+    { t: 'g', v: [-5, 5, -5, 5], fs: [{ e: 'x^2', c: '#1f5fd0' }], ...at }, { t: 'i', src: 'data:image/png;base64,AA', lock: true, ...at }];
+  const pack = (o, more) => JSON.stringify({ app: 'monun', notes: [{ title: 'a', fav: true, folder: '수학', updated: 5, pages: [{ paper: 'grid', objs: o, mark: true }], ...more }] });
+  assert.deepEqual(parseBackup(pack(objs)), [{ title: 'a', fav: true, folder: '수학', updated: 5, pages: [{ paper: 'grid', objs, mark: true }] }]);
+  const [n] = parseBackup(pack([{ t: 'f', k: 'tape', tex: 'x', svg: '<svg/>', c: '"><script>', evil: 1, ...at }], { evil: 1, title: 'ㄱ'.repeat(500) }));
+  assert.deepEqual(n.pages[0].objs, [{ t: 'f', tex: 'x', svg: '<svg/>', c: '#1a1a1a', ...at }]);
+  assert.ok(n.title.length === 80 && !('evil' in n));
+});
+test('백업: 큰 파일을 나눠 읽어도 결과가 같고, 잘린 파일은 거절한다', async () => {
+  const notes = [0, 1, 2].map(i => ({ title: `"${i}" \\ {[ 끝\\`, pages: [{ paper: 'blank', objs: [{ t: 's', k: 'ball', c: '#1a1a1a', p: [i, 1, 1] }] }] }));
+  const text = JSON.stringify({ app: 'monun', version: 1, notes }), read = async (s, chunk) => { const out = []; for await (const n of readBackup(new Blob([s]), 0, chunk)) out.push(n); return out; };
+  for (const chunk of [1, 5, 64, 1e6]) assert.deepEqual(await read(text, chunk), notes);
+  await assert.rejects(read(text.slice(0, -40), 64));
+  await assert.rejects(read('{"app":"other","notes":[{}]}', 64));
+});
+test('백업: 종이에서 터무니없이 벗어난 것은 버린다', () => {
+  const o = p => ({ t: 's', k: 'ball', c: '#1a1a1a', p }), objs = [o([1, 1, 1]), o([1e9, 1, 1]), o([1, 1, 1e6]), { t: 'g', v: [-5, 5, -5, 5], fs: [], x: 0, y: 0, w: 1e10, h: 3 }];
+  assert.deepEqual(parseBackup(JSON.stringify({ app: 'monun', notes: [{ title: 'a', pages: [{ paper: 'grid', objs }] }] }))[0].pages[0].objs, [objs[0]]);
+});
+test('망가진 값에도 끝없이 돌지 않는다', () => {
+  const t = performance.now();
+  assert.ok(dashRuns([0, 0, 1, 1e11, 0, 1], 'dash', 1).runs.length < 1e5);
+  inline('**조건 ' + '$a_1$, '.repeat(60));
+  assert.throws(() => compile('('.repeat(600)));
+  assert.ok(performance.now() - t < 1000);
 });

@@ -108,8 +108,12 @@ const DEFAULTS = {
   penKind: 'ball', color: '#1a1a1a', hlColor: '#ffd84d', size: 2.4, hlSize: 16, eraserSize: 14, eraserMode: 'stroke', eraseOnly: 'all', paper: 'grid',
   dash: 'solid', hlLine: 'free', tapeColor: '#ffd9a0', tapeSize: 26, favs: [], barPos: 'auto', sort: 'updated', layout: 'grid', gemini: 'flash',
 };
-let saved = {};
-try { saved = JSON.parse(localStorage.getItem('monun') || '{}'); } catch { /* 손상된 설정은 기본값으로 */ }
+let saved;
+try { saved = JSON.parse(localStorage.getItem('monun')); } catch { /* 손상된 설정은 기본값으로 */ }
+// 종류가 맞는 값만 쓴다. 설정이 망가져도 앱은 열려야 한다
+saved = Object.fromEntries(Object.entries(saved ?? {}).filter(([k, v]) => k === 'rev' || (Object.hasOwn(DEFAULTS, k) && v !== null && typeof v === typeof DEFAULTS[k])));
+if (!Array.isArray(saved.favs)) delete saved.favs;
+saved.favs &&= saved.favs.filter(f => f && typeof f.k === 'string' && typeof f.c === 'string' && Number.isFinite(f.size));
 // 1판의 기본값(더블탭·저지연)은 필기를 지우거나 가릴 수 있어 저장된 값도 한 번 되돌린다
 if (saved.rev !== 2) { delete saved.doubleTap; delete saved.fastInk; saved.rev = 2; }
 export const cfg = { ...DEFAULTS, ...saved };

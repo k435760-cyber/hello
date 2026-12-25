@@ -6,7 +6,10 @@ import { getKey } from './gemini.js';
 import { initInput, release } from './input.js';
 import { radial, INKS } from './radial.js';
 import { bbox, unionBox, drawPage, drawStroke, layoutText, ready, PW, PH, PAPERS } from './render.js';
-import { toPDF, toPNG, deliver, parseBackup } from './export.js';
+import { toPDF, toPNG, deliver, readBackup } from './export.js';
+
+// 다른 사이트가 틀 안에 넣어 몰래 누르게 하는 것을 막는다
+if (window.top !== window) { document.body.replaceChildren('모눈은 다른 사이트 안에서 열 수 없습니다'); throw new Error('framed'); }
 
 const $ = id => document.getElementById(id);
 let toastT;
@@ -24,7 +27,9 @@ on('added', () => {
     if (p && !p.objs.length && S.pages.length > 1) { commit(S.pages.filter(q => q !== p)); goPage(S.pages.length - 1); }
   });
 });
-const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e.message || '오류가 발생했습니다'); } };
+/** 우리가 쓴 문구만 보여 준다. 브라우저가 낸 오류는 영어라서 알아듣게 바꾼다 */
+const say = e => e?.name === 'QuotaExceededError' ? '기기 저장 공간이 부족합니다' : e?.name === 'Error' && e.message ? e.message : '오류가 발생했습니다. 다시 해 보세요.';
+const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(say(e)); } };
 /** 처리 중에 또 누른 것은 무시한다 */
 const once = fn => { let busy = false; return guard(async (...a) => { if (busy) return; busy = true; try { return await fn(...a); } finally { busy = false; } }); };
 const svg = id => icon(id);
@@ -339,8 +344,14 @@ const panels = {
   hl: () => [...slider('hlSize', 6, 40, 1, '굵기', () => sample(284, 46, { k: 'hl', c: cfg.hlColor, size: cfg.hlSize })), seg('hlLine', { free: '자유롭게', line: '직선으로' }), palette('hlColor')],
   tape: () => [...slider('tapeSize', 14, 60, 1, '폭'), palette('tapeColor'), act('모두 떼기', () => allTapes(true)), act('모두 붙이기', () => allTapes(false))],
   eraser: () => [seg('eraserMode', { stroke: '획 전체', part: '닿은 곳만' }), seg('eraseOnly', { all: '모든 필기', hl: '형광펜만' }), ...slider('eraserSize', 5, 50, 1, '지우개 크기'),
-    act('이 페이지 필기 모두 지우기', () => { const i = currentPage(); commit(S.pages.map((p, j) => j === i ? { ...p, objs: p.objs.filter(o => o.t !== 's') } : p)); toast('필기를 지웠습니다', '되돌리기', undo); }, 'warn')],
+    act('이 페이지 필기 모두 지우기', () => { const i = currentPage(); wipePage(S.pages[i]); }, 'warn')],
 };
+/** 지운 뒤에 더 썼어도 지운 것만 되살린다 */
+function wipePage({ id, objs }) {
+  if (!objs.some(o => o.t === 's')) return;
+  commit(withPage(id, p => p.objs.filter(o => o.t !== 's')));
+  toast('필기를 지웠습니다', '되돌리기', () => { if (pageIndex(id) >= 0) commit(withPage(id, p => [...objs, ...p.objs.filter(o => !objs.includes(o))])); });
+}
 let panel = null; // 열려 있는 도구 옵션
 const showPanel = (anchor, t) => { const y = popEl.scrollTop; panel = t; pop(anchor, 'panel', panels[t]()); popEl.scrollTop = y; };
 for (const b of $('tools').children) b.onclick = () => {
@@ -416,7 +427,11 @@ const cmds = {
   cut() { if (S.sel) { S.clip = S.sel.objs; mapSel(() => null); options(); } },
   del() { mapSel(() => null); },
   paste,
-  dup() { if (S.sel) addObjs(S.sel.page, S.sel.objs.map(o => transform(o, 1, 20, 20))); },
+  dup() {
+    if (!S.sel) return;
+    const [, , r, b] = unionBox(S.sel.objs); // 종이 끝에서는 안쪽으로 옮겨 놓는다
+    addObjs(S.sel.page, S.sel.objs.map(o => transform(o, 1, r + 20 > PW ? -20 : 20, b + 20 > PH ? -20 : 20)));
+  },
   straight() { if (S.sel && canRotate()) straighten(); },
   async text() {
     const r = await textBox();
@@ -449,13 +464,15 @@ const cmds = {
     const o = S.sel?.objs[0];
     if (!o) return;
     if (o.t === 'g') { const r = await graphBox(o); if (r) mapSel(q => ({ ...q, ...r })); return; }
-    if (o.t === 'x') { const r = await textBox(o); if (r) mapSel(q => ({ ...q, ...r, ...layoutText(r.s, r.sz) })); return; }
+    if (o.t === 'x') { const r = await textBox(o); if (r) mapSel(q => keepIn({ ...q, ...r, ...layoutText(r.s, r.sz) })); return; }
     const r = await formulaBox(o.tex);
     if (!r) return;
     const k = await scaleOf(o); // 사용자가 조절해 둔 크기 배율을 유지
-    mapSel(q => ({ ...q, tex: r.tex, svg: r.svg, w: r.w * k, h: r.h * k }));
+    mapSel(q => keepIn({ ...q, tex: r.tex, svg: r.svg, w: r.w * k, h: r.h * k }));
   },
 };
+/** 고치다 커져서 종이 밖으로 나가면 안쪽으로 당긴다 */
+const keepIn = o => ({ ...o, x: Math.max(0, Math.min(o.x, PW - o.w)), y: Math.max(0, Math.min(o.y, PH - o.h)) });
 /** 답을 쪽의 빈 곳에 넣는다. 자리가 모자라거나 PDF 쪽이면 바로 뒤에 새 쪽을 만든다 */
 async function putAnswer(id, text) {
   const note = S.note, { toObjs, paginate } = await import('./answer.js'), objs = await toObjs(text);
@@ -488,9 +505,17 @@ $('pickImage').onchange = guard(async e => {
   insert({ t: 'i', src: c.toDataURL('image/jpeg', .85) }, 420, 420 * c.height / c.width);
 });
 $('pdfBtn').onclick = () => $('pickPdf').click();
-$('pickPdf').onchange = guard(async e => {
-  const f = file(e), note = S.note;
+/** PDF 와 백업은 한 번에 하나씩만 읽는다 */
+let loading = false;
+const loader = fn => guard(async e => {
+  const f = file(e);
   if (!f) return;
+  if (loading) throw new Error('앞의 파일을 가져오는 중입니다');
+  loading = true;
+  try { await fn(f); } finally { loading = false; }
+});
+$('pickPdf').onchange = loader(async f => {
+  const note = S.note;
   toast('PDF 여는 중');
   const { pdfPages } = await import('./pdf.js'), pages = await pdfPages(f, (i, n) => toast(`${n}쪽 중 ${i}쪽 가져오는 중`));
   if (S.note !== note) throw new Error('노트가 바뀌어 가져오기를 멈췄습니다');
@@ -560,20 +585,25 @@ const exportAll = guard(async () => {
   if (!all.length) return toast('백업할 노트 없음');
   await deliver(pack(all), `모눈 백업 ${new Date().toISOString().slice(0, 10)}.monun.json`);
 });
-$('pickBackup').onchange = guard(async e => {
-  const f = file(e);
-  if (!f) return;
-  const list = parseBackup(await f.text());
-  const want = [...new Set(list.map(n => n.folder).filter(n => typeof n === 'string' && n))];
-  await editFolders(l => [...l, ...want.filter(n => !l.some(q => q.name === n)).map((name, i) => ({ id: uid(), name, c: FOLDS[(l.length + i) % FOLDS.length] }))]);
+$('pickBackup').onchange = loader(async f => {
+  toast('백업 확인하는 중');
+  let total = 0, n = 0;
+  const want = new Set();
+  for await (const q of readBackup(f)) { total++; if (q.folder) want.add(q.folder); } // 하나라도 잘못됐으면 아무것도 넣지 않는다
+  await editFolders(l => [...l, ...[...want].filter(n => !l.some(q => q.name === n)).map((name, i) => ({ id: uid(), name, c: FOLDS[(l.length + i) % FOLDS.length] }))]);
   const ids = new Map((await listFolders()).map(q => [q.name, q.id]));
-  for (const n of list) {
-    const pages = n.pages.map(p => ({ id: uid(), paper: Object.hasOwn(PAPERS, p.paper) ? p.paper : 'blank', objs: p.objs, ...(p.mark && { mark: true }) }));
-    await saveNote({ id: uid(), title: n.title, fav: !!n.fav, folder: ids.get(n.folder) ?? null, order: pages.map(p => p.id), updated: Number.isFinite(n.updated) ? Math.min(n.updated, Date.now()) : Date.now(), ...await makeThumb(pages[0]) }, { changed: pages });
-  }
+  navigator.storage?.persist?.().catch(() => {});
+  try {
+    for await (const q of readBackup(f)) {
+      if (total > 3) toast(`노트 ${total}개 중 ${n + 1}개 불러오는 중`);
+      const pages = q.pages.map(p => ({ ...p, id: uid(), paper: Object.hasOwn(PAPERS, p.paper) ? p.paper : 'blank' }));
+      await saveNote({ id: uid(), title: q.title, fav: !!q.fav, folder: ids.get(q.folder) ?? null, order: pages.map(p => p.id), updated: Math.min(q.updated ?? Infinity, Date.now()), ...await makeThumb(pages[0]) }, { changed: pages });
+      n++;
+    }
+  } catch (e) { if (S.note === null) await showHome(); throw n ? new Error(`${total}개 중 ${n}개만 불러왔습니다. ${say(e)}`) : e; }
   if (S.note && !await closeNote()) return;
   place = { k: 'all' }; await showHome();
-  toast(`노트 ${list.length}개 불러옴`);
+  toast(`노트 ${n}개 불러옴`);
 });
 async function settings() {
   await settingsBox({ onExport: exportAll, onImport: () => $('pickBackup').click(), papers: papersBox });

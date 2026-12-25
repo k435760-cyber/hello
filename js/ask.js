@@ -21,7 +21,7 @@ const TEX = '그림에 있는 식을 LaTeX 로 옮겨 줘. 계산하거나 고�
 const WHOLE = [0, 0, PW, PH];
 
 function session(id) {
-  let full, frame = WHOLE, given = null, contents = [], run = null, close;
+  let full, frame = WHOLE, given = null, contents = [], run = null, close, seen = null, stale = false; // stale: 보낸 뒤에 노트를 고쳤다
   const btn = (t, onclick, cls = '') => h('button', { type: 'button', className: cls, onclick }, t);
 
   /* 보낼 범위 */
@@ -83,7 +83,7 @@ function session(id) {
     const image = () => ({ inlineData: { mimeType: 'image/jpeg', data: crop(1600).toDataURL('image/jpeg', .9).split(',')[1] } });
     const wait = h('p', { className: 'wait', role: 'status' }, '읽는 중'), out = h('div', { className: 'ans' }), box = h('section', {}, h('p', { className: 'q' }, label), out, wait), t0 = Date.now();
     thread.append(box); box.scrollIntoView({ block: 'start' });
-    const ask1 = { role: 'user', parts: old.length ? parts : [image(), ...parts] };
+    const ask1 = { role: 'user', parts: !old.length ? [image(), ...parts] : stale ? [{ text: '그사이 노트를 고쳤다. 이 그림이 지금 모습이다.' }, image(), ...parts] : parts };
     if (picking) pick(false);
     const ctl = new AbortController(), clock = setInterval(() => { wait.textContent = `읽는 중 ${Math.round((Date.now() - t0) / 1000)}초`; }, 1000);
     busy(ctl);
@@ -109,7 +109,7 @@ function session(id) {
   async function send(text, label = text) {
     if (run) return;
     const mine = contents, r = await turn(label, [{ text }], { system: SYSTEM, old: mine, paint: true });
-    if (r.sent && contents === mine) contents = r.sent;
+    if (r.sent && contents === mine) { contents = r.sent; stale = false; }
     if (!r.text) return;
     const copy = btn('복사', async () => { try { await navigator.clipboard.writeText(r.text); copy.textContent = '복사됨'; } catch { copy.textContent = '복사 실패'; } });
     r.box.append(h('div', { className: 'acts' }, btn('노트에 넣기', () => close({ answer: r.text })), copy), r.note ? h('p', { className: 'wait' }, r.note) : '');
@@ -128,7 +128,8 @@ function session(id) {
     async open(page, box) {
       full = await pageCanvas(page, 2);
       if (box) { given = frame = [Math.max(0, box[0] - 10), Math.max(0, box[1] - 10), Math.min(PW, box[2] + 10), Math.min(PH, box[3] + 10)]; }
-      if (picking) draw();
+      if (seen && seen !== page) stale = true;
+      seen = page; draw();
       const r = await modal('제미나이', c => { close = c; queueMicrotask(grow); return [pic, thread, h('div', { className: 'askbar' }, chips, h('div', {}, input, go), h('small', {}, '답이 틀릴 수 있으니 확인하세요'))]; }, 'full ask');
       run?.abort(); drag = null;
       full.width = full.height = 0; // 큰 캔버스를 바로 돌려준다

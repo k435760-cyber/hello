@@ -14,15 +14,19 @@ export const h = (tag, props = {}, ...kids) => {
 };
 export const icon = id => { const t = document.createElement('template'); t.innerHTML = `<svg aria-hidden="true"><use href="#i-${id}"/></svg>`; return t.content.firstChild; };
 
+let settle = null; // 지금 열려 있는 창의 마무리
 /** build(close) → 내용 노드들. close(value) 로 닫으면 그 값이 결과가 된다. */
 export function modal(title, build, cls = '') {
   return new Promise(ok => {
+    settle?.(); // 앞 창이 아직 정리되지 않았으면 취소로 끝낸다
     let result;
+    const end = settle = () => { if (settle === end) settle = null; dlg.replaceChildren(); ok(result); };
     const close = v => { result = v; dlg.close(); };
     dlg.className = cls;
     dlg.replaceChildren(h('h2', {}, cls.startsWith('full') && h('button', { type: 'button', className: 'ico', 'aria-label': '닫기', onclick: () => close() }, icon('back')), title), ...build(close).filter(Boolean));
-    dlg.onclose = () => { dlg.replaceChildren(); ok(result); };
-    dlg.showModal(); dlg.scrollTop = 0;
+    dlg.onclose = () => { if (!dlg.open) settle?.(); };
+    if (!dlg.open) dlg.showModal();
+    dlg.scrollTop = 0;
   });
 }
 const foot = (...b) => h('div', { className: 'foot' }, ...b.filter(Boolean));
@@ -166,6 +170,7 @@ export const graphBox = init => modal(init ? '그래프 고치기' : '함수 그
     try {
       const r = lims.map(l => constant(l.value));
       if (!r.every(Number.isFinite) || r[0] >= r[1] || r[2] >= r[3]) throw new Error('최소가 최대보다 작아야 합니다');
+      if ([[r[0], r[1]], [r[2], r[3]]].some(([a, b]) => b - a > 1e12 || b - a < 1e-6 || b - a < Math.max(Math.abs(a), Math.abs(b)) * 1e-9)) throw new Error('범위가 너무 넓거나 좁습니다');
       const fs = rows.flatMap((x, i) => x.value.trim() ? [{ e: x.value.trim(), c: FC[i] }] : []);
       fs.forEach((f, i) => { try { compile(f.e); } catch (e) { throw new Error(`${f.e}: ${e.message}`); } });
       good = { fs, v: r }; ok.disabled = false; err.textContent = '';
