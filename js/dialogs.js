@@ -1,6 +1,8 @@
 // 대화상자: 확인, 수식, 그래프, 내보내기, 설정, 도움말
 import { cfg, setCfg } from './store.js';
 import { compile } from './expr.js';
+import { texToSvg, HOLE } from './tex.js';
+import { getKey, setKey, checkKey, MODELS } from './gemini.js';
 import { drawGraph, drawPaper, PAPERS, PW } from './render.js';
 
 const dlg = document.getElementById('dlg');
@@ -18,12 +20,12 @@ export function modal(title, build, cls = '') {
     let result;
     const close = v => { result = v; dlg.close(); };
     dlg.className = cls;
-    dlg.replaceChildren(h('h2', {}, cls === 'full' && h('button', { type: 'button', className: 'ico', 'aria-label': '닫기', onclick: () => close() }, icon('back')), title), ...build(close).filter(Boolean));
+    dlg.replaceChildren(h('h2', {}, cls.startsWith('full') && h('button', { type: 'button', className: 'ico', 'aria-label': '닫기', onclick: () => close() }, icon('back')), title), ...build(close).filter(Boolean));
     dlg.onclose = () => { dlg.replaceChildren(); ok(result); };
     dlg.showModal(); dlg.scrollTop = 0;
   });
 }
-const foot = (...b) => h('div', { className: 'foot' }, ...b);
+const foot = (...b) => h('div', { className: 'foot' }, ...b.filter(Boolean));
 const btn = (t, onclick, cls = '') => h('button', { type: 'button', className: cls, onclick }, t);
 
 export const confirmBox = (title, body, yes) => modal(title, close => [h('p', {}, body), foot(btn('취소', () => close(false)), btn(yes, () => close(true), 'warn'))]);
@@ -100,25 +102,6 @@ export const historyBox = items => modal('이전 내용', close => [
   foot(btn('닫기', () => close()))], 'wide');
 
 /* ---------- 수식 ---------- */
-let mj;
-const loadMathJax = () => mj ??= new Promise((ok, no) => {
-  window.MathJax = { startup: { typeset: false }, svg: { fontCache: 'none' }, options: { enableMenu: false, menuOptions: { settings: { assistiveMml: false } } } };
-  const s = h('script', { src: 'vendor/mathjax-tex-svg.js' });
-  s.onload = () => MathJax.startup.promise.then(ok, no);
-  s.onerror = () => { mj = null; s.remove(); no(new Error('수식 엔진을 불러오지 못했습니다')); };
-  document.head.append(s);
-});
-const HOLE = '▢', EX = 10; // 1ex = 페이지 10단위 (본문 필기 크기에 맞춤)
-export async function texToSvg(tex) {
-  await loadMathJax();
-  const box = await MathJax.tex2svgPromise(tex.replaceAll(HOLE, '{\\square}'), { display: true });
-  const svg = box.querySelector('svg'), bad = svg.querySelector('[data-mjx-error]');
-  if (bad) throw new Error(bad.getAttribute('data-mjx-error'));
-  const w = parseFloat(svg.getAttribute('width')) * EX, ht = parseFloat(svg.getAttribute('height')) * EX;
-  if (!(w > 0 && ht > 0)) throw new Error('수식을 입력하세요');
-  svg.setAttribute('width', w * 4); svg.setAttribute('height', ht * 4); svg.removeAttribute('style'); // 확대해도 선명하도록 크게
-  return { svg: new XMLSerializer().serializeToString(svg), w, h: ht };
-}
 const KEYS = {
   기본: [['a/b', '\\frac{▢}{▢}'], ['√', '\\sqrt{▢}'], ['ⁿ√', '\\sqrt[▢]{▢}'], ['xⁿ', '^{▢}'], ['xₙ', '_{▢}'], ['( )', '\\left(▢\\right)'], ['| |', '\\left|▢\\right|'], ['±', '\\pm '], ['×', '\\times '], ['÷', '\\div '], ['·', '\\cdot '], ['≤', '\\le '], ['≥', '\\ge '], ['≠', '\\ne '], ['≈', '\\approx '], ['∞', '\\infty '], ['π', '\\pi '], ['°', '^{\\circ}']],
   미적분: [['lim', '\\lim_{x \\to ▢} ▢'], ['d/dx', '\\frac{d}{dx} ▢'], ['∂', '\\frac{\\partial ▢}{\\partial ▢}'], ['∫', '\\int ▢ \\, dx'], ['∫ₐᵇ', '\\int_{▢}^{▢} ▢ \\, dx'], ['∬', '\\iint_{▢} ▢ \\, dA'], ['∮', '\\oint '], ['∑', '\\sum_{n=▢}^{▢} ▢'], ['∏', '\\prod_{n=▢}^{▢} ▢'], ['[ ]ₐᵇ', '\\left[ ▢ \\right]_{▢}^{▢}'], ['∇', '\\nabla '], ['f′', "f'(x)"]],
@@ -127,7 +110,7 @@ const KEYS = {
   '집합·논리': [['∈', '\\in '], ['∉', '\\notin '], ['⊂', '\\subset '], ['∪', '\\cup '], ['∩', '\\cap '], ['∅', '\\varnothing '], ['ℝ', '\\mathbb{R}'], ['ℤ', '\\mathbb{Z}'], ['ℕ', '\\mathbb{N}'], ['∀', '\\forall '], ['∃', '\\exists '], ['⇒', '\\Rightarrow '], ['⇔', '\\Leftrightarrow '], ['∴', '\\therefore '], ['∵', '\\because '], ['ₙCᵣ', '{}_{▢}\\mathrm{C}_{▢}'], ['ₙPᵣ', '{}_{▢}\\mathrm{P}_{▢}']],
   그리스: ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'theta', 'lambda', 'mu', 'rho', 'sigma', 'phi', 'omega', 'Gamma', 'Delta', 'Theta', 'Sigma', 'Phi', 'Omega'].map((n, i) => ['αβγδεθλμρσφωΓΔΘΣΦΩ'[i], `\\${n} `]),
 };
-export const formulaBox = (init = '') => modal(init ? '수식 고치기' : '수식', close => {
+export const formulaBox = (init = '', edit = !!init) => modal(edit ? '수식 고치기' : '수식', close => {
   const ta = h('textarea', { rows: 3, className: 'tex', value: init, placeholder: '예: \\int_0^1 x^2 \\, dx', spellcheck: false, autocapitalize: 'off', autocorrect: 'off', 'aria-label': 'LaTeX 수식' });
   const prev = h('div', { className: 'preview' }), err = h('div', { className: 'err', role: 'status' }), keys = h('div', { className: 'keys' }), tabs = h('div', { className: 'tabs' });
   let good = null, seq = 0;
@@ -165,7 +148,7 @@ export const formulaBox = (init = '') => modal(init ? '수식 고치기' : '수�
   show('기본');
   ta.oninput = update;
   ta.onkeydown = e => { if (e.key === 'Tab' && ta.value.includes(HOLE)) { e.preventDefault(); next(); } };
-  const ok = btn(init ? '바꾸기' : '넣기', () => good && close(good), 'yes');
+  const ok = btn(edit ? '바꾸기' : '넣기', () => good && close(good), 'yes');
   update();
   return [prev, err, ta, tabs, keys, foot(btn('다음 빈칸', next), btn('취소', () => close()), ok)];
 }, 'wide');
@@ -202,6 +185,23 @@ export const graphBox = init => modal(init ? '그래프 고치기' : '함수 그
 export const exportBox = () => modal('내보내기', close => [
   h('div', { className: 'pickrow' }, [['pdf', 'pdf', 'PDF, 노트 전체'], ['png', 'note', '이미지, 지금 페이지'], ['json', 'copy', '백업 파일']].map(([k, ic, t]) => h('button', { type: 'button', onclick: () => close(k) }, icon(ic), t))),
   foot(btn('취소', () => close()))]);
+
+/* ---------- 제미나이 키 ---------- */
+/** 결과: true(저장), false(지움), undefined(취소) */
+export const keyBox = () => modal('제미나이 API 키', close => {
+  const i = h('input', { type: 'password', autocomplete: 'off', placeholder: getKey() ? '새 키로 바꾸기' : '여기에 붙여넣기', 'aria-label': 'API 키', onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); } } });
+  const err = h('div', { className: 'err', role: 'status' }), ok = btn('저장', () => save(), 'yes');
+  async function save() {
+    const k = i.value.replace(/\s/g, '');
+    if (!k) return i.focus();
+    ok.disabled = true; err.textContent = '';
+    try { await checkKey(k); setKey(k); close(true); } catch (e) { err.textContent = e.message; } finally { ok.disabled = false; }
+  }
+  return [i, err,
+    h('p', { className: 'fine' }, '키는 이 기기에만 저장되고 백업에는 들어가지 않습니다.'),
+    h('p', { className: 'fine' }, '질문할 때 고른 범위가 그림으로 Google에 전송됩니다. 무료 키로 보낸 내용은 Google이 서비스 개선에 쓰고 검토자가 볼 수 있으니 개인 정보가 있는 쪽은 보내지 마세요.'),
+    foot(getKey() && btn('지우기', () => { setKey(''); close(false); }, 'warn'), btn('취소', () => close()), ok)];
+});
 
 /* ---------- 설정 ---------- */
 const group = (title, ...rows) => [h('h3', {}, title), h('div', { className: 'group' }, ...rows)];
@@ -246,9 +246,11 @@ export async function settingsBox(on) {
       check('저지연 필기 (실험)', 'fastInk', '앱을 다시 열면 적용. 필기가 안 보이면 끄세요')),
     ...group('S펜 버튼', pick('누른 채 쓰기', 'sideButton', { eraser: '지우개', lasso: '올가미', hl: '형광펜' }), pick('띄워서 한 번 누르기', 'buttonClick', ACTS)),
     ...group('펜 입력 확인', ...probe()),
+    ...group('제미나이', row('API 키', () => close('key'), null, getKey() ? '저장됨' : '없음'), pick('답변', 'gemini', MODELS, '자세하게가 늦으면 빠르게로 바꿔 답합니다')),
     ...group('백업과 도움말', row('전체 백업', () => { close(); on.onExport(); }), row('백업 불러오기', () => { close(); on.onImport(); }), row('제스처 안내', () => close('help'))),
   ], 'full');
   if (go === 'paper') { const p = await papersBox('새 노트 종이', cfg.paper); if (p) setCfg({ paper: p }); return settingsBox(on); }
+  if (go === 'key') { await keyBox(); return settingsBox(on); }
   if (go === 'help') { await helpBox(); return settingsBox(on); }
 }
 

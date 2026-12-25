@@ -110,7 +110,7 @@ export function drawTape(ctx, o) {
 }
 
 /* ---------- 텍스트 ---------- */
-const TEXT = 'system-ui, -apple-system, "Noto Sans KR", sans-serif', LINE = 1.45;
+export const TEXT = 'system-ui, -apple-system, "Noto Sans KR", sans-serif', LINE = 1.45;
 let measure;
 export function layoutText(s, sz, max = 640) {
   measure ??= document.createElement('canvas').getContext('2d');
@@ -147,7 +147,7 @@ function image(o) {
   if (im) { imgs.delete(k); imgs.set(k, im); } // 최근에 쓴 것을 뒤로
   else {
     imgs.set(k, im = new Image());
-    im.big = o.t === 'i';
+    im.big = o.t === 'i' && !o.src.startsWith('data:image/svg');
     // 사진·PDF 는 펼치면 한 장에 십수 MB 라 오래된 것부터 버린다. 지금 화면에 쓰이는 것은 버리지 않는다
     let big = 0;
     const t = performance.now();

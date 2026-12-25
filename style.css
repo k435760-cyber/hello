@@ -22,7 +22,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; touch-action:
 svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .tip { fill: var(--tip, transparent); }
 .under { stroke: var(--tip, currentColor); stroke-width: 2.6; }
-input[type=text], input[type=search], input:not([type]), textarea { -webkit-user-select: text; user-select: text; }
+input[type=text], input[type=password], input[type=search], input:not([type]), textarea { -webkit-user-select: text; user-select: text; }
 .ico { width: 44px; height: 44px; border-radius: 50%; display: inline-grid; place-items: center; flex: none; transition: background .15s; }
 .ico:disabled { opacity: .28; cursor: default; }
 .ico:active:enabled, .ico[aria-pressed=true] { background: var(--hit); }
@@ -178,6 +178,10 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 #selbar { position: absolute; display: flex; align-items: center; border-radius: 24px; padding: 2px 8px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; }
 #selbar button:not(.sw) { min-height: 44px; padding: 0 11px; font-size: 15px; white-space: nowrap; }
 #selbar .sw { width: 32px; }
+/* 좁은 화면에서는 가운데가 옆으로 밀리고 삭제 버튼은 늘 보인다 */
+#editor.tiny #selbar button:not(.sw) { padding: 0 7px; }
+#editor.tiny #selbar .sw { width: 28px; }
+#selbar > .ico:last-child { position: sticky; right: -8px; border-radius: 0 22px 22px 0; background: linear-gradient(var(--solid), var(--solid)), var(--bg); }
 
 #radial { position: absolute; width: 0; height: 0; }
 #radial::before { content: ""; position: absolute; width: 236px; height: 236px; left: -118px; top: -118px; border-radius: 50%; background: var(--solid); border: 1px solid var(--edge); box-shadow: var(--drop); }
@@ -216,7 +220,7 @@ dialog.wide { width: min(580px, calc(100vw - 20px)); }
 .foot .yes { color: var(--key); }
 .foot .warn { color: var(--danger); }
 .foot button:disabled { opacity: .35; }
-dialog input[type=text], dialog textarea { width: 100%; font-size: 17px; border: 0; border-bottom: 1.5px solid var(--key); border-radius: 0; background: none; padding: 8px 2px; outline: 0; }
+dialog input[type=text], dialog input[type=password], dialog textarea { width: 100%; font-size: 17px; border: 0; border-bottom: 1.5px solid var(--key); border-radius: 0; background: none; padding: 8px 2px; outline: 0; }
 dialog textarea { border: 0; border-radius: 18px; background: var(--hit); padding: 12px 16px; resize: vertical; }
 dialog textarea.tex { font-family: ui-monospace, Menlo, monospace; font-size: 16px; }
 .pickrow { display: block; }
@@ -243,6 +247,43 @@ dialog textarea.tex { font-family: ui-monospace, Menlo, monospace; font-size: 16
 .papers [aria-pressed=true] { font-weight: 700; color: var(--key); }
 .papers [aria-pressed=true] canvas { box-shadow: 0 0 0 2.5px var(--key); }
 
+/* ---------- 제미나이 ---------- */
+.fine { font-size: 14px; color: var(--soft); }
+dialog.ask[open] { display: flex; flex-direction: column; padding-bottom: 0; }
+.shot { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.shot canvas { max-width: 100%; max-height: 38dvh; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px var(--line); touch-action: none; cursor: crosshair; }
+.shot div { display: flex; align-items: center; gap: 10px; color: var(--soft); }
+.shot button { color: var(--key); font-size: 14px; min-height: 36px; padding: 0 6px; }
+.shot button:disabled { opacity: .35; }
+.shot.sent { flex-direction: row; background: var(--card); border-radius: 20px; padding: 10px 14px; }
+.shot.sent canvas { max-width: 45%; max-height: 84px; border-radius: 8px; touch-action: auto; cursor: default; }
+.shot.sent div { flex-direction: column; align-items: flex-start; gap: 0; }
+.thread { flex: 1 0 auto; padding-bottom: 8px; }
+.thread section { scroll-margin-top: 62px; padding: 14px 6px 0; }
+.thread .q { width: fit-content; max-width: 84%; margin: 0 0 12px auto; background: var(--key-bg); border-radius: 20px; padding: 9px 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread .wait { color: var(--soft); font-size: 14px; font-variant-numeric: tabular-nums; }
+.thread .acts { display: flex; gap: 8px; margin: 10px 0 4px; }
+.thread .acts button { background: var(--card); border-radius: 19px; min-height: 38px; padding: 0 16px; font-size: 14.5px; font-weight: 600; color: var(--key); }
+.ans { line-height: 1.65; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.ans > * { margin-top: 10px; white-space: pre-line; } .ans > :first-child { margin-top: 0; }
+.ans .h { font-weight: 700; font-size: 1.12em; margin-top: 20px; }
+.ans .li { position: relative; padding-left: 1.5em; margin-top: 5px; }
+.ans .li > i { position: absolute; left: .1em; font-style: normal; }
+.ans .m { max-width: 100%; }
+.ans > .m { overflow-x: auto; overflow-y: hidden; padding: 3px 0; }
+.ans .raw { font: .9em ui-monospace, monospace; }
+.ans.onpage { position: fixed; left: -9999px; top: 0; visibility: hidden; }
+.ans.onpage > * { margin-top: 0; }
+.askbar { position: sticky; bottom: 0; background: var(--bg); padding: 6px 0 calc(8px + env(safe-area-inset-bottom)); }
+.chips { display: flex; gap: 7px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px 8px; padding: 0 12px; }
+.chips button { flex: none; background: var(--card); border-radius: 19px; min-height: 38px; padding: 0 15px; font-size: 14.5px; }
+.chips button:disabled { opacity: .4; }
+.askbar > div:not(.chips) { display: flex; align-items: flex-end; gap: 6px; background: var(--card); border-radius: 25px; padding: 4px 6px 4px 4px; }
+.askbar textarea { flex: 1; min-width: 0; background: none; padding: 10px 14px; line-height: 1.4; resize: none; font-size: 16px; }
+.askbar .send { min-height: 42px; padding: 0 12px; font-weight: 600; color: var(--key); white-space: nowrap; }
+.askbar .send:disabled { opacity: .35; }
+.askbar small { display: block; text-align: center; color: var(--soft); font-size: 12px; margin-top: 6px; }
+
 /* 설정은 전체 화면, 항목은 둥근 묶음으로 */
 dialog.full { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; background: var(--bg); padding: calc(8px + env(safe-area-inset-top)) max(12px, calc(50vw - 330px)) 40px; }
 dialog.full > h2 { display: flex; align-items: center; gap: 6px; position: sticky; top: calc(-8px - env(safe-area-inset-top)); z-index: 1; margin: 0 -4px 8px; padding: 8px 0; background: var(--bg); }
@@ -267,6 +308,6 @@ dialog h3 { margin: 22px 20px 8px; font-size: 14px; font-weight: 600; color: var
 .help dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 20px; margin: 0; }
 .help dt { font-weight: 600; } .help dd { margin: 0; color: var(--soft); }
 
-#toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: rgba(48, 48, 54, .96); color: #fff; border-radius: 24px; padding: 11px 22px; font-size: 14.5px; max-width: calc(100vw - 40px); display: flex; align-items: center; gap: 16px; z-index: 9; }
+#toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: rgba(48, 48, 54, .96); color: #fff; border-radius: 24px; padding: 11px 22px; font-size: 14.5px; width: max-content; max-width: calc(100vw - 40px); display: flex; align-items: center; gap: 16px; z-index: 9; }
 #toast button { color: #a9c7ff; font-weight: 600; min-height: 26px; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -106,7 +106,7 @@ const DEFAULTS = {
   sideButton: 'eraser', buttonClick: 'toggleEraser', doubleTap: 'none',
   longPress: true, holdShape: true, fastInk: false, scratch: true, fingerTaps: true,
   penKind: 'ball', color: '#1a1a1a', hlColor: '#ffd84d', size: 2.4, hlSize: 16, eraserSize: 14, eraserMode: 'stroke', eraseOnly: 'all', paper: 'grid',
-  dash: 'solid', hlLine: 'free', tapeColor: '#ffd9a0', tapeSize: 26, favs: [], barPos: 'auto', sort: 'updated', layout: 'grid',
+  dash: 'solid', hlLine: 'free', tapeColor: '#ffd9a0', tapeSize: 26, favs: [], barPos: 'auto', sort: 'updated', layout: 'grid', gemini: 'flash',
 };
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem('monun') || '{}'); } catch { /* 손상된 설정은 기본값으로 */ }

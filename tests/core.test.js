@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { compile } from '../js/expr.js';
 import { recognize, cutStroke, isScratch, vertsToPoints, slant, rotate, dashRuns, strokeLength } from '../js/geom.js';
 import { parseBackup } from '../js/export.js';
+import { parse, inline, whole, cleanTex, paginate } from '../js/answer.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 test('수식 파서', () => {
@@ -49,6 +50,31 @@ test('벅벅 긋기', () => {
   assert.ok(isScratch(noisy(zig, .5)));
   assert.ok(!isScratch(noisy([[0, 0], [60, 10], [0, 20], [60, 30]], .5)));
   assert.ok(!isScratch(noisy([[0, 0], [100, 0]], .5)));
+});
+test('답의 수식과 목록 읽기', () => {
+  const b = parse('## **풀이**\n먼저 $x^2=4$ 이므로 **$x=\\pm 2$** 입니다.\n\n$$\n\\int_0^1 x\\,dx\n$$\n1. 하나\n   - 둘 \\(a\\)\n---\n끝');
+  assert.deepEqual(b.map(q => q.k), ['h', 'p', 'm', 'li', 'li', 'p']);
+  assert.deepEqual(b[1].kids, [{ s: '먼저 ' }, { tex: 'x^2=4' }, { s: ' 이므로 ' }, { b: [{ tex: 'x=\\pm 2' }] }, { s: ' 입니다.' }]);
+  assert.equal(b[2].tex, '\\int_0^1 x\\,dx');
+  assert.deepEqual([b[3].mark, b[3].in, b[4].mark, b[4].in, b[4].kids[1].tex], ['1.', 0, '•', 1, 'a']);
+  assert.deepEqual(inline('값은 5\\$ 와 a*b*c'), [{ s: '값은 5$ 와 a*b*c' }]);
+});
+test('받는 중인 수식은 닫힐 때까지 감춘다', () => {
+  assert.equal(whole('답은 $x^2'), '답은 ');
+  assert.equal(whole('답은 $x^2$ 와 '), '답은 $x^2$ 와 ');
+  assert.equal(whole('식\n$$\n\\frac{1'), '식\n');
+  assert.equal(whole('식\n$$a$$\n그리고 $b'), '식\n$$a$$\n그리고 ');
+  assert.equal(whole('식 \\[ a'), '식 ');
+});
+test('모델이 준 LaTeX 다듬기', () => {
+  assert.equal(cleanTex('```latex\nx^2\n```'), 'x^2');
+  assert.equal(cleanTex('$$\\frac{1}{2}$$'), '\\frac{1}{2}');
+  assert.equal(cleanTex('a &= b \\\\ &= c'), '\\begin{aligned}a &= b \\\\ &= c\\end{aligned}');
+  assert.equal(cleanTex('없음.'), '');
+});
+test('답을 쪽마다 나누기', () => {
+  const p = paginate([0, 400, 800, 1200].map(y => ({ t: 'x', x: 0, y, w: 10, h: 380 })));
+  assert.deepEqual(p.map(l => l.map(o => o.y)), [[55, 455], [55, 455]]);
 });
 test('손상된 백업 거부', () => {
   assert.throws(() => parseBackup('{}'));

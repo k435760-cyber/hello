@@ -1,10 +1,11 @@
 import { S, on, emit, openNote, closeNote, flush, park, unsaved, renameNote, setTool, undo, redo, commit, addPage, goPage, currentPage, topOf, view, pageIndex, setInset, setCam,
-  selBox, select, canRotate, straighten, mapSel, addObjs, paste, transform, viewCenter, newPage, makeThumb, toggleRuler, allTapes } from './editor.js';
+  selBox, select, canRotate, straighten, mapSel, withPage, addObjs, paste, transform, viewCenter, newPage, makeThumb, toggleRuler, allTapes } from './editor.js';
 import { listNotes, getNote, loadPages, listOld, patchNotes, listFolders, editFolders, saveNote, deleteNote, uid, cfg, setCfg } from './store.js';
-import { h, icon, FOLDS, confirmBox, renameBox, folderBox, moveBox, historyBox, formulaBox, graphBox, textBox, papersBox, exportBox, settingsBox } from './dialogs.js';
+import { h, icon, FOLDS, confirmBox, renameBox, folderBox, moveBox, historyBox, formulaBox, graphBox, textBox, papersBox, exportBox, settingsBox, keyBox } from './dialogs.js';
+import { getKey } from './gemini.js';
 import { initInput, release } from './input.js';
 import { radial, INKS } from './radial.js';
-import { drawPage, drawStroke, layoutText, ready, PW, PH, PAPERS } from './render.js';
+import { bbox, unionBox, drawPage, drawStroke, layoutText, ready, PW, PH, PAPERS } from './render.js';
 import { toPDF, toPNG, deliver, parseBackup } from './export.js';
 
 const $ = id => document.getElementById(id);
@@ -346,7 +347,7 @@ for (const b of $('tools').children) b.onclick = () => {
   const t = b.dataset.tool;
   if (S.tool !== t) { closePop(); setTool(t); } else if (panels[t]) toggle(b, () => showPanel(b, t));
 };
-$('add').onclick = () => menu($('add'), [['텍스트', () => emit('cmd', 'text')], ['수식', () => emit('cmd', 'formula')], ['함수 그래프', () => emit('cmd', 'graph')], ['사진', () => emit('cmd', 'image')], ['PDF', () => $('pickPdf').click()],
+$('add').onclick = () => menu($('add'), [['텍스트', () => emit('cmd', 'text')], ['수식', () => emit('cmd', 'formula')], ['함수 그래프', () => emit('cmd', 'graph')], ['사진', () => emit('cmd', 'image')], ['PDF', () => $('pickPdf').click()], ['제미나이에게 묻기', () => emit('cmd', 'ask')],
   ['자', () => { toggleRuler(); if (S.ruler) toast('두 손가락으로 돌리세요'); }, S.ruler && 'check', !!S.ruler], ...(S.clip ? [['붙여넣기', paste]] : [])]);
 $('more').onclick = () => {
   const i = currentPage(), p = S.pages[i];
@@ -396,7 +397,7 @@ function selbar() {
     ...(one && 'fgx'.includes(one.t) ? [b('고치기', 'edit')] : []),
     ...(tint ? INKS.slice(0, 4).map(c => { const w = h('button', { className: 'sw', 'aria-label': '색 바꾸기 ' + c, onclick: () => mapSel(o => TINT.includes(o.t) ? { ...o, c } : { ...o }) }, h('i')); w.style.setProperty('--c', c); return w; }) : []),
     ...(canRotate() && s.objs.length > 1 ? [b('반듯하게', 'straight')] : []),
-    b('복제', 'dup'), b('복사', 'copy'), h('button', { className: 'ico', 'aria-label': '선택 삭제', onclick: () => emit('cmd', 'del') }, svg('trash')));
+    ...(getKey() && !(one && 'fgx'.includes(one.t)) ? [b('묻기', 'ask')] : []), b('복제', 'dup'), b('복사', 'copy'), h('button', { className: 'ico', 'aria-label': '선택 삭제', onclick: () => emit('cmd', 'del') }, svg('trash')));
   bar.hidden = false;
   placeBar();
 }
@@ -427,6 +428,23 @@ const cmds = {
   },
   async graph() { const r = await graphBox(); if (r) insert({ t: 'g', ...r }, 300, 300); },
   image() { $('pickImage').click(); },
+  async ask() {
+    if (!getKey() && !await keyBox()) return;
+    const sel = S.sel, page = S.pages[sel ? pageIndex(sel.page) : currentPage()], { askBox } = await import('./ask.js');
+    const r = await askBox(page, sel && selBox());
+    if (r?.key) return await keyBox() ? cmds.ask() : undefined;
+    if (r?.answer) return putAnswer(page.id, r.answer);
+    if (!r?.tex) return;
+    // 올가미로 고른 손글씨를 그대로 바꾼 것이면 그 자리에 바꿔 넣는다
+    const swap = r.same && sel?.objs.every(o => o.t === 's'), f = await formulaBox(r.tex, swap);
+    if (!f) return;
+    const o = { t: 'f', tex: f.tex, svg: f.svg, c: cfg.color }, i = pageIndex(page.id);
+    if (!swap || i < 0) return insert(o, f.w, f.h);
+    const [l, t, , b] = unionBox(sel.objs), k = Math.min((PW - 30) / f.w, Math.max(1, Math.min(2.5, (b - t) / f.h * .9))), w = f.w * k, ht = f.h * k, gone = new Set(sel.objs);
+    const made = { ...o, x: Math.max(0, Math.min(PW - w, l)), y: Math.max(0, Math.min(PH - ht, t)), w, h: ht };
+    commit(withPage(page.id, p => [...p.objs.filter(q => !gone.has(q)), made]));
+    select(page.id, [made]);
+  },
   async edit() {
     const o = S.sel?.objs[0];
     if (!o) return;
@@ -438,6 +456,20 @@ const cmds = {
     mapSel(q => ({ ...q, tex: r.tex, svg: r.svg, w: r.w * k, h: r.h * k }));
   },
 };
+/** 답을 쪽의 빈 곳에 넣는다. 자리가 모자라거나 PDF 쪽이면 바로 뒤에 새 쪽을 만든다 */
+async function putAnswer(id, text) {
+  const note = S.note, { toObjs, paginate } = await import('./answer.js'), objs = await toObjs(text);
+  if (S.note !== note || !objs.length) return;
+  const i = Math.max(0, pageIndex(id)), p = S.pages[i], low = Math.max(25, ...p.objs.map(o => bbox(o)[3])) + 30, end = objs.at(-1);
+  if (!p.objs.some(o => o.lock) && low + end.y + end.h < PH - 40) {
+    addObjs(p.id, paginate(objs, 55, low)[0]);
+    setCam(S.cam.x, S.inset.t + 40 - (topOf(i) + low) * S.cam.z);
+  } else {
+    const paper = ['grid', 'dots', 'lined'].includes(p.paper) ? p.paper : 'blank', made = paginate(objs).map(objs => ({ id: uid(), paper, objs }));
+    commit([...S.pages.slice(0, i + 1), ...made, ...S.pages.slice(i + 1)]); goPage(i + 1);
+  }
+  toast('답을 노트에 넣었습니다');
+}
 const scaleOf = o => { const w = /<svg[^>]*?\swidth="([\d.]+)"/.exec(o.svg); return w ? o.w / (w[1] / 4) : 1; };
 on('cmd', guard(c => S.note && !S.read && !S.action && cmds[c]?.()));
 function insert(o, w, ht) {
