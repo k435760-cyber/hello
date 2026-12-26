@@ -3,6 +3,7 @@ import { cfg, setCfg } from './store.js';
 import { compile } from './expr.js';
 import { texToSvg, HOLE } from './tex.js';
 import { getKey, setKey, checkKey, MODELS } from './gemini.js';
+import { me, signIn, signUp, signOut, withGoogle, sendReset, setPassword } from './cloud.js';
 import { drawGraph, drawPaper, PAPERS, PW } from './render.js';
 
 const dlg = document.getElementById('dlg');
@@ -208,6 +209,63 @@ export const keyBox = () => modal('제미나이 API 키', close => {
     foot(getKey() && btn('지우기', () => { setKey(''); close(false); }, 'warn'), btn('취소', () => close()), ok)];
 });
 
+/* ---------- 계정 ---------- */
+const field = (type, placeholder, autocomplete) => h('input', { type, placeholder, 'aria-label': placeholder, autocomplete, required: true, ...(type === 'email' && { inputMode: 'email', autocapitalize: 'off', spellcheck: false }) });
+const LOGIN = { in: ['로그인', '로그인'], up: ['가입', '가입'], reset: ['비밀번호 찾기', '메일 보내기'] };
+/** 결과: 로그인했으면 true */
+export async function loginBox() {
+  for (let r = { mode: 'in', email: '' }; ;) { r = await loginForm(r.mode, r.email); if (!r?.mode) return r; }
+}
+const loginForm = (mode, email) => modal(LOGIN[mode][0], close => {
+  const id = field('email', '이메일', 'username'), pw = field('password', mode === 'up' ? '비밀번호 (8자 이상)' : '비밀번호', mode === 'up' ? 'new-password' : 'current-password');
+  const out = h('div', { className: 'err', role: 'status' }), ok = h('button', { type: 'submit', className: 'yes' }, LOGIN[mode][1]);
+  id.value = email;
+  const say = (t, good) => { out.textContent = t; out.classList.toggle('good', !!good); };
+  const run = async fn => { if (ok.disabled) return; ok.disabled = true; say(''); try { await fn(); } catch (e) { console.error(e); say(e.name === 'Error' ? e.message : '하지 못했습니다. 다시 해 보세요.'); } finally { ok.disabled = false; } };
+  const done = async () => { if (ok.isConnected) close(true); else await signOut(); }; // 기다리는 사이에 취소했다
+  const submit = () => run(async () => {
+    const who = id.value.trim();
+    if (mode === 'in') { await signIn(who, pw.value); return done(); }
+    if (mode === 'reset') { await sendReset(who); return say('가입한 주소라면 메일이 갑니다. 이 브라우저에서 링크를 열어 새 비밀번호를 정하세요.', true); }
+    if (pw.value.length < 8) return say('비밀번호는 8자 이상으로 정하세요');
+    if (await signUp(who, pw.value)) return done();
+    say('확인 메일을 보냈습니다. 메일의 링크를 누른 뒤 여기서 로그인하세요.', true);
+  });
+  const link = (t, m) => h('button', { type: 'button', className: 'link', onclick: () => close({ mode: m, email: id.value.trim() }) }, t);
+  return [h('form', { className: 'login', noValidate: true, onsubmit: e => { e.preventDefault(); if (!id.value.trim()) id.focus(); else if (mode !== 'reset' && !pw.value) pw.focus(); else submit(); } },
+    id, mode !== 'reset' && pw, out,
+    h('div', { className: 'links' }, mode === 'in' ? [link('가입', 'up'), link('비밀번호 찾기', 'reset')] : link('로그인으로 돌아가기', 'in')),
+    mode !== 'reset' && h('button', { type: 'button', className: 'wide', onclick: () => run(withGoogle) }, 'Google로 계속하기'),
+    mode !== 'reset' && h('p', { className: 'fine' }, '로그인하면 이 기기의 노트가 계정에 저장되고, 다른 기기에서 로그인하면 그대로 나옵니다. 다른 사용자는 볼 수 없고 서버 관리자는 볼 수 있습니다.'),
+    foot(btn('취소', () => close()), ok))];
+});
+export const passwordBox = () => modal('새 비밀번호', close => {
+  const pw = field('password', '새 비밀번호 (8자 이상)', 'new-password'), out = h('div', { className: 'err', role: 'status' }), ok = h('button', { type: 'submit', className: 'yes' }, '바꾸기');
+  return [h('form', { className: 'login', noValidate: true, onsubmit: async e => {
+    e.preventDefault();
+    if (pw.value.length < 8) { out.textContent = '비밀번호는 8자 이상으로 정하세요'; return; }
+    ok.disabled = true; out.textContent = '';
+    try { await setPassword(pw.value); close(true); } catch (q) { out.textContent = q.name === 'Error' ? q.message : '바꾸지 못했습니다'; } finally { ok.disabled = false; }
+  } }, pw, out, foot(btn('취소', () => close()), ok))];
+});
+/** 결과: 'sync', 'pw', 'out', undefined. words() → 지금 상태를 나타내는 말, watch(fn) → 바뀔 때마다 부르고 그만두는 함수를 돌려준다 */
+export async function accountBox(words, apart, watch) {
+  const val = h('small', {}, words()), stop = watch(() => { val.textContent = words(); });
+  try {
+    return await modal('계정', close => [
+      h('div', { className: 'group' }, h('div', { className: 'set' }, h('span', {}, me().email, val))),
+      h('div', { className: 'group gap' }, row('지금 동기화', () => close('sync')), row('비밀번호 바꾸기', () => close('pw')), row('로그아웃', () => close('out'))),
+      h('p', { className: 'fine pad16' }, '노트와 폴더가 계정에 저장됩니다. 설정, 제미나이 키, 이전 내용은 이 기기에만 있습니다.'),
+      apart > 0 && h('p', { className: 'fine pad16' }, `이 기기에는 다른 계정에 올린 노트가 ${apart}개 있습니다. 지금 계정에는 올리지 않습니다.`),
+    ], 'full');
+  } finally { stop(); }
+}
+/** 결과: 'keep', 'wipe', undefined */
+export const logoutBox = () => modal('로그아웃', close => [
+  h('p', {}, '이 기기에 있는 노트는 어떻게 할까요?'),
+  h('div', { className: 'group choice' }, row('남겨 두기', () => close('keep'), '로그아웃해도 이 기기에서 계속 볼 수 있습니다'), row('이 기기에서 지우기', () => close('wipe'), '계정에 올라간 노트만 지웁니다. 다시 로그인하면 돌아옵니다')),
+  foot(btn('취소', () => close()))]);
+
 /* ---------- 설정 ---------- */
 const group = (title, ...rows) => [h('h3', {}, title), h('div', { className: 'group' }, ...rows)];
 const label = (t, note) => h('span', {}, t, note && h('small', {}, note));
@@ -239,6 +297,7 @@ const ACTS = { toggleEraser: '펜 ↔ 지우개', lastTool: '직전 도구로', 
 
 export async function settingsBox(on) {
   const go = await modal('설정', close => [
+    ...group('계정', row(me()?.email || '로그인', () => close('account'), me() ? on.state() : '노트를 계정에 저장하고 다른 기기에서도 보기')),
     ...group('화면', pick('도구 막대', 'barPos', { auto: '자동', bottom: '아래', top: '위' }), row('새 노트 종이', () => close('paper'), null, PAPERS[cfg.paper])),
     ...group('손과 손바닥',
       pick('손가락 필기', 'finger', { auto: '자동', on: '항상 쓰기', off: '이동만' }, '자동: 펜을 쓰면 손가락은 이동만'),
@@ -255,6 +314,7 @@ export async function settingsBox(on) {
     ...group('백업과 도움말', row('전체 백업', () => { close(); on.onExport(); }), row('백업 불러오기', () => { close(); on.onImport(); }), row('제스처 안내', () => close('help'))),
   ], 'full');
   if (go === 'paper') { const p = await papersBox('새 노트 종이', cfg.paper); if (p) setCfg({ paper: p }); return settingsBox(on); }
+  if (go === 'account') { await on.account(); return settingsBox(on); }
   if (go === 'key') { await keyBox(); return settingsBox(on); }
   if (go === 'help') { await helpBox(); return settingsBox(on); }
 }

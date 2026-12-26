@@ -1,8 +1,10 @@
 import { S, on, emit, openNote, closeNote, flush, park, unsaved, renameNote, setTool, undo, redo, commit, addPage, goPage, currentPage, topOf, view, pageIndex, setInset, setCam,
   selBox, select, canRotate, straighten, mapSel, withPage, addObjs, paste, transform, viewCenter, newPage, makeThumb, toggleRuler, allTapes } from './editor.js';
 import { listNotes, getNote, loadPages, listOld, patchNotes, listFolders, editFolders, saveNote, deleteNote, uid, cfg, setCfg } from './store.js';
-import { h, icon, FOLDS, confirmBox, renameBox, folderBox, moveBox, historyBox, formulaBox, graphBox, textBox, papersBox, exportBox, settingsBox, keyBox } from './dialogs.js';
+import { h, icon, FOLDS, confirmBox, renameBox, folderBox, moveBox, historyBox, formulaBox, graphBox, textBox, papersBox, exportBox, settingsBox, keyBox, loginBox, accountBox, logoutBox, passwordBox } from './dialogs.js';
 import { getKey } from './gemini.js';
+import { me, comeBack } from './cloud.js';
+import { state, syncNow, nudge, leave as signOff } from './sync.js';
 import { initInput, release } from './input.js';
 import { radial, INKS } from './radial.js';
 import { bbox, unionBox, drawPage, drawStroke, layoutText, ready, PW, PH, PAPERS } from './render.js';
@@ -45,10 +47,12 @@ let notes = [], folders = [], place = { k: 'all' }, picked = null, searching = f
 const folderOf = id => folders.find(f => f.id === id);
 const within = (n, p) => p.k === 'folder' ? !n.trash && n.folder === p.id : PLACES[p.k].has(n);
 
-async function showHome() {
+/** quiet: 내가 바꾼 것이 아니라 바뀐 것을 따라 그리는 경우 */
+async function showHome(quiet) {
+  if (quiet !== true) nudge(3);
   [notes, folders] = await Promise.all([listNotes(), listFolders()]);
   const old = notes.filter(n => n.trash && Date.now() - n.trash > KEEP_DAYS * DAY);
-  if (old.length) { for (const n of old) await deleteNote(n); notes = notes.filter(n => !old.includes(n)); }
+  if (old.length) { for (const n of old) await deleteNote(n, me()?.id); notes = notes.filter(n => !old.includes(n)); }
   if (S.note) return; // 목록을 읽는 사이에 노트를 열었다
   if (place.k === 'folder' && !folderOf(place.id)) place = { k: 'all' };
   if (picked) picked = new Set([...picked].filter(id => notes.some(n => n.id === id)));
@@ -110,6 +114,7 @@ function renderDrawer() {
   };
   const go = p => () => { place = p; picked = null; endSearch(); drawer(false); $('list').scrollTop = 0; renderHome(); arm(); }, count = p => notes.filter(n => within(n, p)).length;
   $('drawer').replaceChildren(
+    h('button', { id: 'account', onclick: () => { drawer(false); account(); } }, svg('user'), h('span', {}, me()?.email || '로그인', h('small', {}, me() ? cloudWords() : '노트를 계정에 저장'))), h('hr'),
     ...Object.entries(PLACES).map(([k, p]) => row(p.ic, p.name, count({ k }), go({ k }), place.k === k)), h('hr'),
     ...folders.map(f => row('folder', f.name, count({ k: 'folder', id: f.id }), go({ k: 'folder', id: f.id }), place.id === f.id, f.c)),
     row('plus', '새 폴더', '', () => addFolder()), h('hr'), row('gear', '설정', '', () => { drawer(false); settings(); }));
@@ -162,7 +167,7 @@ function renderPicked(list) {
 }
 const erase = guard(async list => {
   if (!await confirmBox('완전히 삭제', `노트 ${list.length}개를 지웁니다. 되돌릴 수 없습니다.`, '삭제')) return;
-  for (const n of list) await deleteNote(n);
+  for (const n of list) await deleteNote(n, me()?.id);
   picked = null; await showHome();
 });
 let pressT = 0, pressed = null;
@@ -606,18 +611,59 @@ $('pickBackup').onchange = loader(async f => {
   toast(`노트 ${n}개 불러옴`);
 });
 async function settings() {
-  await settingsBox({ onExport: exportAll, onImport: () => $('pickBackup').click(), papers: papersBox });
+  await settingsBox({ onExport: exportAll, onImport: () => $('pickBackup').click(), papers: papersBox, account, state: cloudWords });
   layout();
 }
 
+/* ================= 계정 ================= */
+function cloudWords() {
+  if (state.k === 'busy') return '동기화 중' + (state.msg && ` (${state.msg})`);
+  if (state.k === 'bad') return state.msg;
+  const m = Math.floor((Date.now() - state.at) / 6e4), when = !state.at ? '' : m < 1 ? '방금 동기화함' : m < 60 ? `${m}분 전에 동기화함` : `${new Date(state.at).toLocaleString('ko', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}에 동기화함`;
+  return state.k === 'wait' ? ['연결되면 동기화', when].filter(Boolean).join(', ') : when;
+}
+const account = guard(async () => {
+  if (!me()) {
+    if (await loginBox()) { navigator.storage?.persist?.().catch(() => {}); toast('로그인했습니다. 노트를 맞추는 중'); syncNow(); }
+    return renderDrawer();
+  }
+  await flush();
+  const go = await accountBox(cloudWords, state.apart, fn => on('sync', fn));
+  if (go === 'sync') { await syncNow(); toast(state.k === 'ok' ? '동기화했습니다' : cloudWords()); return account(); }
+  if (go === 'pw') { if (await passwordBox()) toast('비밀번호를 바꿨습니다'); return account(); }
+  if (go !== 'out') return undefined;
+  const how = await logoutBox();
+  if (!how) return account();
+  if (S.note && !await closeNote()) return undefined;
+  if (how === 'wipe') toast('올리지 않은 노트가 있는지 확인하는 중');
+  await signOff(how === 'wipe');
+  place = { k: 'all' }; await showHome();
+  toast('로그아웃했습니다');
+});
+on('sync', () => { const el = $('account')?.querySelector('small'); if (el && me()) el.textContent = cloudWords(); else renderDrawer(); });
+/** 메일의 링크나 Google 에서 돌아왔을 때 */
+const arrive = guard(async () => {
+  const r = await comeBack();
+  if (!r) return;
+  renderDrawer(); toast('로그인했습니다. 노트를 맞추는 중'); syncNow();
+  if (r.why === 'reset' && await passwordBox()) toast('비밀번호를 바꿨습니다');
+});
+
 /* ================= 시작 ================= */
 let freshApp = () => {};
-addEventListener('visibilitychange', () => { if (document.hidden) park(); else { homeAgain(); freshApp(); } });
-const homeAgain = () => { if (!$('home').hidden && !document.querySelector('dialog[open]')) showHome().catch(console.error); };
+addEventListener('visibilitychange', () => { if (document.hidden) park().then(syncNow, console.error); else { homeAgain(); freshApp(); } });
+let drawn = 0, later = 0;
+/** 바뀐 목록을 따라 그린다. 노트를 줄줄이 받을 때는 1초에 한 번만 */
+const homeAgain = () => {
+  clearTimeout(later);
+  if (Date.now() - drawn < 1000) { later = setTimeout(homeAgain, 1000); return; }
+  drawn = Date.now();
+  if (!$('home').hidden && !document.querySelector('dialog[open]')) showHome(true).catch(console.error);
+};
 on('saved-elsewhere', homeAgain);
 addEventListener('pagehide', () => flush());
 initInput(); options();
-showHome().catch(e => { console.error(e); $('grid').replaceChildren(h('p', { className: 'empty' }, '저장소를 열 수 없습니다. 시크릿 창이라면 일반 창에서 여세요.')); });
+showHome().then(arrive).then(() => { if (me()) nudge(1); }).catch(e => { console.error(e); $('grid').replaceChildren(h('p', { className: 'empty' }, '저장소를 열 수 없습니다. 시크릿 창이라면 일반 창에서 여세요.')); });
 
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;

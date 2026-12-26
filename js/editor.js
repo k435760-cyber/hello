@@ -6,7 +6,8 @@ import { saveNote, getNote, loadPages, uid, cfg } from './store.js';
 export const ADD_H = 96; // 마지막 장 아래 "페이지 추가" 영역 높이
 export const bus = new EventTarget();
 export const emit = (n, detail) => bus.dispatchEvent(new CustomEvent(n, { detail }));
-export const on = (n, f) => bus.addEventListener(n, e => f(e.detail));
+/** 그만 듣게 하는 함수를 돌려준다 */
+export const on = (n, f) => { const g = e => f(e.detail); bus.addEventListener(n, g); return () => bus.removeEventListener(n, g); };
 
 // pages 와 그 안의 객체는 불변으로 다룬다. 그래서 실행 취소는 이전 배열을 되돌리는 것으로 끝난다.
 export const S = {

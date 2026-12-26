@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { compile } from '../js/expr.js';
 import { recognize, cutStroke, isScratch, vertsToPoints, slant, rotate, dashRuns, strokeLength } from '../js/geom.js';
 import { readBackup, parseBackup } from '../js/export.js';
+import { mergeMeta, mergeOrder, mergeFolders, tidyRow, tidyFolders } from '../js/merge.js';
 import { parse, inline, whole, cleanTex, paginate } from '../js/answer.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -124,4 +125,40 @@ test('망가진 값에도 끝없이 돌지 않는다', () => {
   inline('**조건 ' + '$a_1$, '.repeat(60));
   assert.throws(() => compile('('.repeat(600)));
   assert.ok(performance.now() - t < 1000);
+});
+
+test('동기화: 쪽 순서 합치기', () => {
+  const m = (b, x, y) => mergeOrder([...b], [...x], [...y]).join('');
+  assert.equal(m('abc', 'abc', 'cab'), 'cab');
+  assert.equal(m('abc', 'cba', 'abc'), 'cba');
+  assert.equal(m('abc', 'axbc', 'abcy'), 'axbcy');
+  assert.equal(m('ab', 'xab', 'ba'), 'xba');
+  assert.equal(m('', 'pq', 'ab'), 'pqab');
+});
+test('동기화: 노트 정보는 바꾼 쪽을, 둘 다 바꿨으면 나중 것을 쓴다', () => {
+  const n = (title, updated, more) => ({ title, fav: false, folder: null, trash: null, updated, ...more }), base = n('원래', 1);
+  assert.equal(mergeMeta(base, n('나', 2), n('원래', 9)).title, '나');
+  assert.equal(mergeMeta(base, n('나', 2), n('서버', 9)).title, '서버');
+  assert.equal(mergeMeta(base, n('나', 9), n('서버', 2)).title, '나');
+  assert.equal(mergeMeta(base, n('원래', 2, { fav: true }), n('서버', 9)).fav, true);
+  // 한쪽이 버리고 다른 쪽이 썼으면 되살린다
+  assert.equal(mergeMeta(base, n('원래', 2, { trash: 5 }), n('원래', 9), { theirs: true }).trash, null);
+  assert.equal(mergeMeta(base, n('원래', 2, { trash: 5 }), n('원래', 9), { mine: true }).trash, 5);
+  assert.equal(mergeMeta(base, n('원래', 9), n('원래', 2, { trash: 5 }), { mine: true }).trash, null);
+});
+test('동기화: 폴더 합치기', () => {
+  const f = (id, name = id) => ({ id, name, c: '#f0a020' }), ids = r => r.list.map(q => q.id + ':' + q.name).join(' ');
+  assert.equal(ids(mergeFolders([f('a'), f('b')], [f('a')], [f('a'), f('b'), f('c')])), 'a:a c:c'); // 여기서 b 를 지웠다
+  assert.equal(ids(mergeFolders([f('a'), f('b')], [f('a'), f('b')], [f('a')])), 'a:a'); // 저기서 b 를 지웠다
+  assert.equal(ids(mergeFolders([f('a')], [f('a', '새 이름')], [f('a')])), 'a:새 이름');
+  const r = mergeFolders([], [f('x', '수학'), f('y', '물리')], [f('z', '수학')]);
+  assert.equal(ids(r), 'z:수학 y:물리'); assert.deepEqual([...r.moved], [['x', 'z']]);
+});
+test('동기화: 서버에서 온 이상한 값', () => {
+  assert.equal(tidyRow({ ver: 1, meta: {}, pages: {} }), null);
+  assert.equal(tidyRow({ ver: 1, meta: {}, pages: { '../a': 'f' } }), null);
+  assert.equal(tidyRow({ ver: 1, meta: {}, pages: { a: '../f' } }), null);
+  const r = tidyRow({ ver: 3, meta: { title: 7, folder: 'a|b', trash: 'x', order: ['q', '__proto__', 'b', 'b', 4] }, pages: { a: 'f1', b: 'f2' } });
+  assert.deepEqual(r.meta, { title: '제목 없음', fav: false, folder: null, trash: null, updated: 0, order: ['b', 'a'] });
+  assert.deepEqual(tidyFolders([null, { id: 'a b' }, { id: 'a', name: 3, c: 'red;' }]), [{ id: 'a', name: '폴더', c: '#7b7f88' }]);
 });

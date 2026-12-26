@@ -22,7 +22,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; touch-action:
 svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .tip { fill: var(--tip, transparent); }
 .under { stroke: var(--tip, currentColor); stroke-width: 2.6; }
-input[type=text], input[type=password], input[type=search], input:not([type]), textarea { -webkit-user-select: text; user-select: text; }
+input[type=text], input[type=password], input[type=email], input[type=search], input:not([type]), textarea { -webkit-user-select: text; user-select: text; }
 .ico { width: 44px; height: 44px; border-radius: 50%; display: inline-grid; place-items: center; flex: none; transition: background .15s; }
 .ico:disabled { opacity: .28; cursor: default; }
 .ico:active:enabled, .ico[aria-pressed=true] { background: var(--hit); }
@@ -90,6 +90,8 @@ h1 { font-size: 36px; font-weight: 500; letter-spacing: -.02em; line-height: 1.2
 #shade { position: absolute; inset: 0; z-index: 4; background: rgba(0, 0, 0, .36); }
 #drawer button { width: 100%; min-height: 50px; padding: 0 16px; border-radius: 25px; display: flex; align-items: center; gap: 16px; text-align: left; }
 #drawer button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#drawer #account { min-height: 62px; border-radius: 31px; }
+#account small { display: block; font-size: 13px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; }
 #drawer button em { font-style: normal; font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
 #drawer [aria-current=true] { background: var(--hit); font-weight: 600; }
 #drawer hr { border: 0; border-top: 1px solid var(--line); margin: 10px 16px; }
@@ -220,7 +222,7 @@ dialog.wide { width: min(580px, calc(100vw - 20px)); }
 .foot .yes { color: var(--key); }
 .foot .warn { color: var(--danger); }
 .foot button:disabled { opacity: .35; }
-dialog input[type=text], dialog input[type=password], dialog textarea { width: 100%; font-size: 17px; border: 0; border-bottom: 1.5px solid var(--key); border-radius: 0; background: none; padding: 8px 2px; outline: 0; }
+dialog input[type=text], dialog input[type=password], dialog input[type=email], dialog textarea { width: 100%; font-size: 17px; border: 0; border-bottom: 1.5px solid var(--key); border-radius: 0; background: none; padding: 8px 2px; outline: 0; }
 dialog textarea { border: 0; border-radius: 18px; background: var(--hit); padding: 12px 16px; resize: vertical; }
 dialog textarea.tex { font-family: ui-monospace, Menlo, monospace; font-size: 16px; }
 .pickrow { display: block; }
@@ -249,6 +251,17 @@ dialog textarea.tex { font-family: ui-monospace, Menlo, monospace; font-size: 16
 
 /* ---------- 제미나이 ---------- */
 .fine { font-size: 14px; color: var(--soft); }
+.err.good { color: var(--ink); }
+.login { display: flex; flex-direction: column; }
+.login input { margin-top: 10px; }
+.login .err { margin-top: 8px; }
+.links { display: flex; justify-content: space-between; margin: 0 -8px 4px; }
+.links .link { min-height: 44px; padding: 0 12px; border-radius: 22px; font-size: 15px; color: var(--key); }
+.wide { min-height: 48px; border-radius: 24px; background: var(--hit); font-weight: 600; }
+.login .fine { margin: 12px 0 4px; }
+.group.gap { margin-top: 12px; }
+.fine.pad16 { margin: 12px 22px 0; }
+.choice { background: var(--hit); }
 dialog.ask[open] { display: flex; flex-direction: column; padding-bottom: 0; }
 .shot { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .shot canvas { max-width: 100%; max-height: 38dvh; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px var(--line); touch-action: none; cursor: crosshair; }

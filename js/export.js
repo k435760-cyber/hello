@@ -68,10 +68,17 @@ function clean(o) {
   return { ...at, src: o.src, ...(o.lock && { lock: true }) };
 }
 const BROKEN = '모눈 백업 파일이 아니거나 손상됐습니다';
+const validPage = p => p && str(p.paper) && Array.isArray(p.objs) && p.objs.every(validObj);
+const page = p => ({ paper: p.paper, objs: p.objs.filter(sane).map(clean), ...(p.mark && { mark: true }) });
+/** 서버에서 받은 쪽 하나. 모르는 내용이 있으면 버리지 않고 알린다. 새 버전에서 쓴 것일 수 있다 */
+export function cleanPage(p) {
+  if (!validPage(p)) throw new Error('이 버전에서 열 수 없는 쪽이 있습니다. 앱을 업데이트하세요.');
+  return page(p);
+}
 function cleanNote(n) {
-  if (!(str(n?.title) && Array.isArray(n.pages) && n.pages.length && n.pages.every(p => p && str(p.paper) && Array.isArray(p.objs) && p.objs.every(validObj)))) throw new Error(BROKEN);
+  if (!(str(n?.title) && Array.isArray(n.pages) && n.pages.length && n.pages.every(validPage))) throw new Error(BROKEN);
   return { title: n.title.trim().slice(0, 80) || '제목 없음', ...(num(n.updated) && { updated: n.updated }), ...(n.fav && { fav: true }), ...(str(n.folder) && n.folder.trim() && { folder: n.folder.trim().slice(0, 80) }),
-    pages: n.pages.map(p => ({ paper: p.paper, objs: p.objs.filter(sane).map(clean), ...(p.mark && { mark: true }) })) };
+    pages: n.pages.map(page) };
 }
 const json = text => { try { return JSON.parse(text); } catch { throw new Error(BROKEN); } };
 /** 백업 파일 검사. 잘못된 파일이 저장소에 들어가지 않게 전부 확인한 뒤 돌려준다. */

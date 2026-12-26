@@ -1,4 +1,5 @@
 // IndexedDB: notes(메타) / pages(내용)
+import { same, metaOf, mergeMeta, mergeOrder, mergeFolders, tidyFolders } from './merge.js';
 let db;
 const open = () => db ??= new Promise((ok, no) => {
   const r = indexedDB.open('monun', 1);
@@ -96,10 +97,89 @@ export const editFolders = fn => tx(async n => {
   n.put({ id: FOLDERS, list });
   for (const note of await req(n.getAll())) if (note.folder && !ids.has(note.folder)) n.put({ ...note, folder: null });
 });
-export const deleteNote = note => tx(async (n, p) => {
+/** user: 이 계정의 서버에서도 지우도록 표시를 남긴다 */
+export const deleteNote = (note, user) => tx(async (n, p) => {
   n.delete(note.id);
+  for (const key of await req(p.index('note').getAllKeys(ANY))) {
+    if (!key.endsWith('|' + note.id)) continue;
+    if (key === syncId(user, note.id)) p.put({ ...await req(p.get(key)), gone: true }); else p.delete(key);
+  }
   for (const key of [note.id, OLD + note.id]) for (const id of await req(p.index('note').getAllKeys(key))) p.delete(id);
 });
+
+/* ---------- 동기화 ----------
+   서버와 마지막으로 맞춘 상태를 pages 저장소의 'sync:<사용자>' 아래에 노트마다 하나씩 둔다. 노트와 한 번에 쓰므로 어긋나지 않는다.
+   { ver 서버의 판, rev 그때 이 기기의 판(남은 변경이 있으면 null), meta, pages: { 쪽: { f 서버의 파일, r 이 기기의 판 } }, gone 여기서 완전히 지움 } */
+const SYNC = 'sync:', syncId = (user, id) => `${SYNC}${user}|${id}`, ANY = globalThis.IDBKeyRange?.bound(SYNC, SYNC + '\uffff');
+const putBase = (p, user, id, b) => p.put({ ver: b.ver, rev: b.rev ?? null, meta: b.meta, pages: b.pages ?? {}, ...(b.gone && { gone: true }), id: syncId(user, id), note: SYNC + user });
+/** mine: 노트 → 맞춘 상태, others: 다른 계정에 올린 노트들 */
+export async function bases(user) {
+  const at = (await store('pages')).index('note'), [list, keys] = await Promise.all([req(at.getAll(SYNC + user)), req(at.getAllKeys(ANY))]), mark = syncId(user, '');
+  return { mine: new Map(list.map(b => [b.id.slice(mark.length), b])), others: new Set(keys.filter(k => !k.startsWith(mark)).map(k => k.slice(k.indexOf('|') + 1))) };
+}
+export const setBase = (user, id, b) => tx(async (n, p) => {
+  if (!b) p.delete(syncId(user, id)); else putBase(p, user, id, { ...b, gone: !await req(n.getKey(id)) }); // 올리는 사이에 지운 노트는 서버에서도 지우게 한다
+});
+/** 노트의 정보, 맞춘 상태, 쪽 이름들을 한 번에 읽는다 */
+export async function peek(user, id) {
+  const t = await begin(['notes', 'pages'], 'readonly'), p = t.objectStore('pages');
+  const [note, base, keys] = await Promise.all([req(t.objectStore('notes').get(id)), req(p.get(syncId(user, id))), req(p.index('note').getAllKeys(id))]);
+  return { note, base, keys };
+}
+export const getPage = async id => req((await store('pages')).get(id));
+
+/**
+ * 서버의 내용(R)을 이 기기의 것과 합친다. got: 내려받은 쪽들, copyOf(쪽) → 비교할 모양.
+ * 같은 쪽을 양쪽에서 고쳤으면 서버의 것을 제자리에 두고 이 기기의 것은 바로 뒤에 사본으로 남긴다.
+ * 결과: { clash 사본이 생겼는지, fresh 첫 쪽이 바뀌었는지 }, 내려받지 않은 쪽이 필요해졌으면 null
+ */
+export const pullNote = (user, id, R, got, copyOf) => tx(async (n, p) => {
+  const cur = await req(n.get(id)), B = cur && await req(p.get(syncId(user, id))), was = B?.pages ?? {}, rev = uid();
+  const revs = new Map(), pages = {}, copies = new Map(), wrote = new Set(), drop = new Set();
+  if (cur) for (const k of await req(p.index('note').getAllKeys(id))) revs.set(k, (await req(p.get(k))).rev ?? null);
+  const mine = k => !was[k] || revs.get(k) !== was[k].r, news = Object.entries(R.pages).filter(([k, f]) => was[k]?.f !== f);
+  if (news.some(([k]) => !got.has(k))) return null;
+  for (const [k, f] of Object.entries(R.pages)) if (was[k]?.f === f) pages[k] = was[k];
+  for (const [k, f] of news) {
+    const rec = await req(p.get(k)), page = got.get(k);
+    if (rec && rec.note !== id) throw new Error('서버의 노트를 읽지 못했습니다');
+    if (rec && mine(k)) {
+      if (same(copyOf(rec), page)) { pages[k] = { f, r: rec.rev ?? null }; continue; }
+      const copy = uid();
+      p.put({ ...rec, id: copy, rev }); copies.set(k, copy);
+    } else await keepOld(p, id, rec, page);
+    p.put({ ...page, id: k, note: id, rev }); wrote.add(k); pages[k] = { f, r: rev };
+  }
+  for (const k in was) if (!Object.hasOwn(R.pages, k) && revs.has(k) && !mine(k)) drop.add(k);
+  const have = new Set([...revs.keys(), ...wrote, ...copies.values()].filter(k => !drop.has(k)));
+  if (have.size) for (const k of drop) { await keepOld(p, id, await req(p.get(k)), null); p.delete(k); }
+  else for (const k of drop) have.add(k); // 양쪽에서 서로 다른 쪽을 지워 한 쪽도 남지 않으면 지우지 않는다
+  const order = mergeOrder(B?.meta.order ?? [], cur?.order ?? [], R.meta.order).flatMap(k => copies.has(k) ? [k, copies.get(k)] : [k]).filter(k => have.has(k));
+  for (const k of have) if (!order.includes(k)) order.push(k);
+  const edited = { mine: [...revs.keys()].some(mine) || Object.keys(was).some(k => !revs.has(k)), theirs: news.length > 0 || Object.keys(was).some(k => !Object.hasOwn(R.pages, k)) };
+  const meta = cur ? mergeMeta(B?.meta, metaOf(cur), R.meta, edited) : R.meta, fresh = wrote.has(order[0]) || order[0] !== cur?.order[0];
+  const next = { ...cur, id, ...meta, order, rev, ...(fresh && { stale: true }) };
+  n.put(next);
+  putBase(p, user, id, { ...R, rev: !edited.mine && same(metaOf(next), R.meta) ? rev : null, pages });
+  return { clash: copies.size > 0, fresh };
+});
+/** 목록 그림. 그리는 사이에 첫 쪽이 바뀌었으면 넣지 않는다 */
+export const putThumb = (id, page, pic) => tx(async (n, p) => {
+  const cur = await req(n.get(id)), rec = cur && await req(p.get(page.id));
+  if (cur?.order[0] === page.id && rec?.rev === page.rev) n.put({ ...cur, ...pic, stale: false });
+});
+export const pullFolders = (user, R) => tx(async (n, p) => {
+  const B = await req(p.get(syncId(user, FOLDERS))), mine = tidyFolders((await req(n.get(FOLDERS)))?.list);
+  const { list, moved } = mergeFolders(B?.meta.list ?? [], mine, R.meta.list), ids = new Set(list.map(f => f.id));
+  n.put({ id: FOLDERS, list });
+  for (const note of await req(n.getAll())) {
+    const to = moved.get(note.folder) ?? note.folder;
+    if (note.folder && (to !== note.folder || !ids.has(to))) n.put({ ...note, folder: ids.has(to) ? to : null });
+  }
+  putBase(p, user, FOLDERS, { ver: R.ver, meta: R.meta });
+  return !same(list, mine);
+});
+export { FOLDERS };
 
 const DEFAULTS = {
   finger: 'auto', penSeen: false, palm: 60, pressure: 1,
